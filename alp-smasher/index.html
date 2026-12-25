@@ -178,6 +178,8 @@ for (let i = 0; i < dirs.count; i++) {
 const KINDS = {
   hiker:{pay:2, hurt:0, slow:.01, r:.5, word:['Yodel-ay-hee-hoo!', 'Holdrio!', 'Juhuuu!']},
   cow:{pay:5, hurt:4, slow:.08, r:1, word:['MOOO!', 'Moo?!']},
+  goat:{pay:8, hurt:2, slow:.04, r:.75, word:['Meh-eh!', 'BAA?!']},
+  yeti:{pay:250, hurt:30, slow:.35, r:1.7, word:['GRAAAH!']},
   fence:{pay:1, hurt:1, slow:.04, r:1.2},
   hay:{pay:2, hurt:0, slow:.03, r:.8},
   barn:{pay:20, hurt:16, slow:.3, r:2.3, word:['CRUNCH!']},
@@ -214,6 +216,32 @@ const BUILD = {
     box(g, '#f0a0ac', .2, .3, .45, 1.42, 1.22, 0); box(g, '#ffd23f', .22, .28, .22, .9, .72, 0);
     for (const z of [-.28, .28]) box(g, '#e8dcc0', .1, .25, .1, .98, 1.75, z);
     for (const x of [-.65, .65]) for (const z of [-.3, .3]) box(g, '#2b2626', .2, .55, .2, x, .28, z);
+  },
+  goat(g) {
+    const coat = Math.random() < .5 ? '#b9a58a' : '#8d7b68';
+    box(g, coat, 1, .5, .5, 0, .78, 0); box(g, '#f2ede2', .7, .14, .52, 0, .56, 0);
+    box(g, coat, .24, .5, .26, .5, 1.1, 0); box(g, coat, .46, .32, .32, .68, 1.38, 0);
+    box(g, '#f2ede2', .08, .26, .12, .78, 1.08, 0); // beard
+    box(g, coat, .16, .24, .12, -.55, 1.02, 0); // tail
+    for (const z of [-.11, .11]) { // swept back horns
+      box(g, '#4a3f33', .1, .34, .08, .56, 1.68, z).rotation.z = .5;
+      box(g, '#4a3f33', .3, .09, .08, .36, 1.82, z);
+    }
+    for (const x of [-.34, .34]) for (const z of [-.16, .16]) { box(g, coat, .13, .52, .13, x, .32, z); box(g, '#2b2119', .15, .12, .15, x, .06, z); }
+  },
+  yeti(g) {
+    const fur = '#eef3fa', shade = '#cbd8ea', hide = '#7f9cc4';
+    for (const x of [-.6, .6]) { box(g, fur, .75, 1.2, .8, x, .8, 0); box(g, hide, .85, .3, 1.1, x, .15, .15); }
+    box(g, fur, 2.3, 1.9, 1.4, 0, 2.3, 0); box(g, shade, 1.3, 1.1, .1, 0, 2.2, .73);
+    box(g, fur, 1.3, 1.1, 1.1, 0, 3.75, .1); box(g, hide, .95, .75, .1, 0, 3.65, .68);
+    for (const x of [-.24, .24]) { box(g, '#ffd23f', .18, .14, .05, x, 3.82, .75); box(g, '#111111', .08, .1, .05, x, 3.82, .78); }
+    box(g, '#3a1620', .55, .24, .05, 0, 3.45, .75);
+    for (const x of [-.18, .18]) box(g, '#ffffff', .1, .14, .05, x, 3.5, .78); // fangs
+    for (const x of [-.6, .6]) box(g, '#8a7a66', .18, .5, .18, x, 4.45, 0).rotation.z = -x * .7;
+    for (const side of [-1, 1]) { // arms raised
+      box(g, fur, .6, 1.5, .65, side * 1.55, 3, 0).rotation.z = -side * .6;
+      box(g, hide, .65, .55, .7, side * 2.05, 3.7, 0);
+    }
   },
   fence(g) {
     for (const x of [-1.2, 0, 1.2]) box(g, '#8a5a30', .18, .9, .18, x, .45, 0);
@@ -354,6 +382,41 @@ function yodels() {
   gain.gain.value = .4;
   source.connect(gain).connect(master);
   source.start();
+}
+
+/* ---------- goats and yeti ---------- */
+function bleat(ctx, out, delay = 0) {
+  const t = ctx.currentTime + delay, long = rnd(.45, .75), base = rnd(330, 460);
+  const voice = ctx.createOscillator(), wobble = ctx.createOscillator(), depth = ctx.createGain(), mouth = ctx.createBiquadFilter(), amp = ctx.createGain();
+  voice.type = 'sawtooth'; voice.frequency.setValueAtTime(base * 1.15, t); voice.frequency.exponentialRampToValueAtTime(base * .85, t + long);
+  wobble.type = 'square'; wobble.frequency.value = rnd(13, 18); depth.gain.value = base * .09;
+  wobble.connect(depth).connect(voice.frequency);
+  mouth.type = 'bandpass'; mouth.frequency.value = 1400; mouth.Q.value = 3;
+  amp.gain.setValueAtTime(.001, t); amp.gain.exponentialRampToValueAtTime(.3, t + .04);
+  amp.gain.setValueAtTime(.3, t + long * .7); amp.gain.exponentialRampToValueAtTime(.001, t + long);
+  voice.connect(mouth).connect(amp).connect(out);
+  for (const o of [voice, wobble]) { o.start(t); o.stop(t + long + .05); }
+}
+function roar(ctx, out, buffer) {
+  const t = ctx.currentTime, long = 1.6, amp = ctx.createGain(), mouth = ctx.createBiquadFilter();
+  mouth.type = 'lowpass'; mouth.Q.value = 5;
+  mouth.frequency.setValueAtTime(300, t); mouth.frequency.exponentialRampToValueAtTime(1100, t + .45); mouth.frequency.exponentialRampToValueAtTime(220, t + long);
+  amp.gain.setValueAtTime(.001, t); amp.gain.exponentialRampToValueAtTime(.45, t + .2); amp.gain.exponentialRampToValueAtTime(.001, t + long);
+  mouth.connect(amp).connect(out);
+  for (const f of [68, 72, 103]) {
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 1.5, t + .4); o.frequency.exponentialRampToValueAtTime(f * .7, t + long);
+    o.connect(mouth); o.start(t); o.stop(t + long);
+  }
+  const breath = ctx.createBufferSource(); breath.buffer = buffer; breath.connect(mouth); breath.start(t, 0, long);
+}
+let nextBleat = 0;
+function bleats() {
+  if (!AC || muted || testing) return;
+  const at = Math.max(AC.currentTime, nextBleat);
+  if (at > AC.currentTime + .5) return;
+  nextBleat = at + .16;
+  bleat(AC, master, at - AC.currentTime);
 }
 
 /* ---------- chase music ---------- */
@@ -497,7 +560,7 @@ function reset() {
   clear();
   const maxHp = 100 + level('tough') * 25;
   landAt = null;
-  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:10, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110, nextCoins:-55,
+  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:10, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110, nextYeti:-rnd(300, 500), nextCoins:-55,
     spike:0, snow:0, rocket:0, village:500, smashed:0};
   msgTime = 0; $('msg').textContent = ''; stone.rotation.set(0, 0, 0);
 }
@@ -523,8 +586,8 @@ function spawn(kind, x, z, power) {
     things.push({g, power, x, z, r:1.4});
   } else {
     BUILD[kind](g);
-    if (kind === 'cow') g.rotation.y = rnd(0, 6);
-    things.push({g, kind, x, z, r:KINDS[kind].r, walk:kind === 'hiker' ? rnd(-1.5, 1.5) : 0});
+    if (kind === 'cow' || kind === 'goat') g.rotation.y = rnd(0, 6);
+    things.push({g, kind, x, z, r:KINDS[kind].r, walk:kind === 'hiker' ? rnd(-1.5, 1.5) : kind === 'yeti' ? rnd(-1, 1) : 0});
   }
   scene.add(g);
 }
@@ -536,7 +599,7 @@ function populate() {
     else if (roll < .14) spawn('chalet', rnd(-10, 10), z);
     else if (roll < .17) spawn('cart', rnd(-11, 11), z);
     else if (roll < .3) { const x = rnd(-9, 9); for (let i = -1; i <= 1; i++) spawn('fence', x + i * 2.7, z); }
-    else if (roll < .45) { const x = rnd(-9, 9); for (let i = 0; i < 3; i++) spawn('cow', x + rnd(-4, 4), z + rnd(-3, 3)); }
+    else if (roll < .45) { const x = rnd(-9, 9); for (let i = 0; i < 3; i++) spawn('cow', x + rnd(-4, 4), z + rnd(-3, 3)); if (Math.random() < .5) spawn('goat', x + rnd(-6, 6), z + rnd(-5, 5)); }
     else if (roll < .65) { const x = rnd(-9, 9); for (let i = 0; i < 4; i++) spawn('hiker', x + rnd(-4, 4), z + rnd(-3, 3)); }
     else if (roll < .72) for (let i = 0; i < 3; i++) spawn('hay', rnd(-12, 12), z + rnd(-3, 3));
     // trees and crags thicken further down the mountain
@@ -554,6 +617,13 @@ function populate() {
       for (let i = 0; i < count; i++) spawnCoin(clamp(from + Math.sin(i / count * Math.PI) * bend, -12, 12), z - i * 2.6);
       run.nextCoins -= rnd(55, 95);
     }
+    // goats like the steep edges of the valley
+    if (Math.random() < .22) {
+      const side = Math.random() < .5 ? -1 : 1, count = 2 + (Math.random() * 3 | 0);
+      for (let i = 0; i < count; i++) spawn('goat', side * rnd(7, HALF), z + rnd(-6, 6));
+    }
+    // the yeti is a rare sight
+    if (z <= run.nextYeti) { spawn('yeti', rnd(-7, 7), z); run.nextYeti -= rnd(700, 1100); }
     run.nextRow -= 14;
   }
 }
@@ -591,10 +661,13 @@ function smash(t) {
     shake = Math.max(shake, k.hurt / 30);
   }
   const push = (t.g.position.x - run.x) * 3;
-  if (t.kind === 'hiker' || t.kind === 'cow') {
+  if (['hiker', 'cow', 'goat', 'yeti'].includes(t.kind)) {
     fling(t.g, push + rnd(-6, 6), rnd(12, 19), -run.v * rnd(.7, 1.3), 9, 2.5);
     if (t.kind === 'cow') moos();
-    else yodels();
+    else if (t.kind === 'goat') bleats();
+    else if (t.kind === 'hiker') yodels();
+    else if (AC && !muted && !testing) roar(AC, master, noise);
+    if (t.kind === 'yeti') flash('YETI DOWN!', 2);
   } else {
     // break it into its pieces
     t.g.updateMatrixWorld();
@@ -665,6 +738,7 @@ function step(dt) {
     const r = radius();
     for (const t of things) {
       if (t.gone) continue;
+      if (t.kind === 'yeti' && !t.seen && run.z - t.z < 75) { t.seen = true; flash('YETI AHEAD!', 1.8); if (AC && !muted && !testing) roar(AC, master, noise); }
       if (t.walk) { t.x = clamp(t.x + t.walk * dt, -HALF, HALF); t.g.position.x = t.x; t.g.position.y = groundY(t.x, t.z) - .12; }
       if (Math.hypot(t.x - run.x, t.z - run.z) < r * .9 + t.r && run.y - groundY(run.x, run.z) < 3) { t.gone = true; t.power ? grab(t) : smash(t); }
     }
