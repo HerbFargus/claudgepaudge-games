@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Driftfield</title>
+<meta name="claude:search" content="Driftfield is a browser arcade space shooter drawn in glowing vector lines on a black screen, like an old phosphor monitor. You fly a small triangular ship with inertia, shoot drifting rocks that split and crumble to dust, and fight a boss with angry blinking eyes every third wave: a grump rock, space jellyfish, space cat, alien mothership and space cow. Options change the phosphor colour and glow strength.">
+<style>
+	:root { color-scheme: dark; }
+	html, body { margin: 0; height: 100%; background: #020208; overflow: hidden; }
+	body { display: flex; align-items: center; justify-content: center; }
+	canvas { display: block; background: #020208; }
+</style>
+</head>
+<body>
+<canvas id="screen" aria-label="Driftfield: a vector-style space shooter. Use the arrow keys or WASD to fly, Space to fire."></canvas>
+<script src="js/vec.js"></script>
+<script src="js/entities.js"></script>
+<script src="js/boss.js"></script>
+<script src="js/game.js"></script>
+<script src="js/sfx.js"></script>
+<script src="js/input.js"></script>
+<script src="js/screen.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

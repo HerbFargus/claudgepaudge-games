@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ClaudgePaudge Games - Free Online Games!</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:14px 10px 30px;font:13px/1.4 Verdana,Tahoma,sans-serif;color:#123;
+  background:#0b2a6b repeating-linear-gradient(45deg,#0b2a6b 0 18px,#0e327d 18px 36px)}
+a{color:#0645ad}
+.site{max-width:860px;margin:0 auto;background:#dfe8f7;border:3px solid #000;border-radius:10px;overflow:hidden;box-shadow:0 0 0 3px #ffb300,0 12px 30px #0008}
+header{text-align:center;padding:16px 10px 12px;background:linear-gradient(#ffdd55,#ff9800 55%,#e65100);border-bottom:3px solid #000}
+h1{margin:0;font:clamp(30px,8vw,58px)/1 Impact,"Arial Black",sans-serif;letter-spacing:1px;color:#fff;
+  text-shadow:-2px -2px 0 #000,2px -2px 0 #000,-2px 2px 0 #000,2px 2px 0 #000,5px 6px 0 #7a1f00}
+header p{margin:8px 0 0;font-weight:bold;color:#3a1200}
+.ticker{overflow:hidden;white-space:nowrap;background:#000;color:#39ff14;font:bold 12px/24px "Courier New",monospace}
+.ticker span{display:inline-block;padding-left:100%;animation:scroll 22s linear infinite}
+@keyframes scroll{to{transform:translateX(-100%)}}
+nav{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;padding:8px;background:linear-gradient(#4f86e0,#1d4e9e);border-bottom:3px solid #000}
+button{font:bold 12px Verdana,sans-serif;padding:6px 14px;cursor:pointer;color:#123;border:2px solid #000;border-radius:14px;background:linear-gradient(#fff,#b9c9e6)}
+button[aria-pressed=true]{background:linear-gradient(#fff3a0,#ffb300)}
+main{padding:12px}
+h2{margin:0 0 10px;padding:5px 10px;font:bold 14px Verdana,sans-serif;color:#fff;background:linear-gradient(#4f86e0,#1d4e9e);border:2px solid #000;border-radius:6px}
+#games{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:12px}
+.card{position:relative;display:flex;flex-direction:column;background:#fff;border:2px solid #000;border-radius:8px;padding:8px;box-shadow:4px 4px 0 #0004;text-decoration:none;color:inherit}
+.card:hover,.card:focus-visible{background:#fffbe0;transform:translate(-2px,-2px);box-shadow:6px 6px 0 #0005;outline:2px solid #ff9800}
+.card img{width:100%;aspect-ratio:16/9;object-fit:cover;border:2px solid #000;background:#000}
+.card b{margin-top:7px;font-size:16px;color:#0645ad;text-decoration:underline}
+.card small{color:#666;font-weight:bold;text-transform:uppercase}
+.card p{margin:5px 0 8px;flex:1}
+.play{align-self:center;padding:5px 26px;font:18px Impact,"Arial Black",sans-serif;color:#fff;text-shadow:1px 2px 0 #000;border:2px solid #000;border-radius:18px;background:linear-gradient(#8ee33c,#2e8b00)}
+.new{position:absolute;top:0;right:-4px;padding:3px 9px;font:bold 12px Verdana,sans-serif;color:#fff;background:#e00;border:2px solid #000;transform:rotate(9deg);animation:blink 1s steps(2,start) infinite}
+@keyframes blink{50%{color:#ff0}}
+footer{padding:10px;text-align:center;font-size:11px;border-top:3px solid #000;background:#b9c9e6}
+@media (prefers-reduced-motion:reduce){.ticker span{animation:none;padding-left:8px}.new{animation:none}}
+</style>
+</head>
+<body>
+<div class="site">
+  <header>
+    <h1>CLAUDGEPAUDGE GAMES</h1>
+    <p>Free games! No downloads! No plugins!</p>
+  </header>
+  <div class="ticker"><span>*** NOW PLAYING: Conkers and Driftfield *** More games coming soon *** Turn your speakers up ***</span></div>
+  <nav id="cats" aria-label="Categories"></nav>
+  <main>
+    <h2>&#9733; Games</h2>
+    <div id="games"></div>
+  </main>
+  <footer><button id="random" type="button">Random game!</button><p>Best viewed with a keyboard. &copy; ClaudgePaudge Games</p></footer>
+</div>
+<script>
+// To add a game: put it in its own folder with an index.html, add a 16:9 image
+// to thumbs/, then add one entry here.
+const GAMES = [
+  {folder:'conkers', title:'Conkers', category:'Skill', isNew:true,
+   blurb:'Nine acorns, nine rounds. Drag, let go and smash the other one.'},
+  {folder:'driftfield', title:'Driftfield', category:'Shooter', isNew:true,
+   blurb:'Blast drifting rocks and carve up giant bosses in a glowing vector sky.'}
+];
+
+const grid = document.getElementById('games'), cats = document.getElementById('cats');
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
+
+function show(category) {
+  grid.replaceChildren(...GAMES.filter(g => category === 'All' || g.category === category).map(g => {
+    const card = el('a', {className:'card', href:g.folder + '/index.html'});
+    card.append(
+      el('img', {src:'thumbs/' + g.folder + '.png', alt:''}),
+      el('b', {textContent:g.title}),
+      el('small', {textContent:g.category}),
+      el('p', {textContent:g.blurb}),
+      el('span', {className:'play', textContent:'PLAY!'}));
+    if (g.isNew) card.append(el('span', {className:'new', textContent:'NEW!'}));
+    return card;
+  }));
+  for (const b of cats.children) b.setAttribute('aria-pressed', b.textContent === category);
+}
+
+for (const c of ['All', ...new Set(GAMES.map(g => g.category))]) {
+  const b = el('button', {type:'button', textContent:c});
+  b.onclick = () => show(c);
+  cats.append(b);
+}
+document.getElementById('random').onclick = () => {
+  location.href = GAMES[Math.random() * GAMES.length | 0].folder + '/index.html';
+};
+show('All');
+</script>
+</body>
+</html>
