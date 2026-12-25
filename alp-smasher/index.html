@@ -294,62 +294,33 @@ function moo(ctx, out, delay = 0) {
   amp.connect(out);
   for (const o of [voice, wobble]) { o.start(t); o.stop(t + long + .05); }
 }
-// the cows are terribly well spoken: use the device's British voice, a man's if we can find one
-const speech = window.speechSynthesis;
-const REMARKS = ['Moo.', 'Moo.', 'Mooooo.', 'I say. Moo.', 'Moo, actually.'];
-function poshVoice() {
-  const british = speech.getVoices().filter(v => /^en[-_]GB/i.test(v.lang));
-  return british.find(v => /daniel|arthur|george|ryan|oliver|thomas|uk english male/i.test(v.name)) || british[0];
-}
-speech?.getVoices(); // some browsers only load the list once asked
-let speechFailed = false, speechPrimed = false, mooTimer = 0;
+// the cows are terribly well spoken: short recorded clips, played like every other sound
+const MOO_CLIPS = [
+  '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',
+];
+let mooBuffers = [], mooLoading = null;
 const mooStatus = text => { $('moostatus').textContent = text; };
-// iPhones and some other browsers only allow speech that has first been started by a tap
-function primeSpeech() {
-  if (!speech || speechPrimed) return;
-  speechPrimed = true;
-  const u = new SpeechSynthesisUtterance('moo');
-  u.volume = 0;
-  speech.speak(u);
+function loadMoos() {
+  mooLoading ||= Promise.all(MOO_CLIPS.map(clip => new Promise((done, fail) =>
+    AC.decodeAudioData(Uint8Array.from(atob(clip), ch => ch.charCodeAt(0)).buffer, done, fail))))
+    .then(buffers => { mooBuffers = buffers; }, () => {});
+  return mooLoading;
 }
-function noSpeech(why) {
-  speechFailed = true;
-  speech?.cancel();
-  mooStatus(why + ' Using the backup moo.');
-  if (AC && !muted) moo(AC, master);
+function playMoo() {
+  if (!mooBuffers.length) { moo(AC, master); return 1.5; } // synthesised backup
+  const source = AC.createBufferSource(), gain = AC.createGain();
+  source.buffer = mooBuffers[Math.random() * mooBuffers.length | 0];
+  source.playbackRate.value = rnd(.92, 1.05);
+  gain.gain.value = 1.8;
+  source.connect(gain).connect(master);
+  source.start();
+  return source.buffer.duration / source.playbackRate.value;
 }
-function speakMoo(testingIt) {
-  // one cow at a time, it's only polite
-  if (!testingIt && (speech.speaking || speech.pending)) return;
-  if (testingIt) speech.cancel();
-  speech.resume();
-  const u = new SpeechSynthesisUtterance(testingIt ? 'Moo.' : REMARKS[Math.random() * REMARKS.length | 0]);
-  u.lang = 'en-GB';
-  const voice = poshVoice();
-  if (voice) u.voice = voice;
-  u.rate = rnd(.7, .85); u.pitch = rnd(.75, .95);
-  // speech can fail without saying so, so give it a moment to start
-  clearTimeout(mooTimer);
-  mooTimer = setTimeout(() => noSpeech('Speech did not start.'), 3000);
-  u.onstart = () => { clearTimeout(mooTimer); mooStatus('Voice: ' + (voice ? voice.name : 'device default (no British voice found)')); };
-  u.onend = () => clearTimeout(mooTimer);
-  u.onerror = e => {
-    clearTimeout(mooTimer);
-    if (e.error !== 'canceled' && e.error !== 'interrupted') noSpeech('Speech error: ' + e.error + '.');
-  };
-  speech.speak(u);
-}
-let lastMoo = -1;
-// without speech, a whole herd becomes a staggered chorus of at most three synthesised moos
+let mooUntil = 0;
+// one cow at a time, it's only polite
 function moos() {
-  if (muted || testing) return;
-  if (speech && !speechFailed) return speakMoo();
-  if (!AC) return;
-  if (AC.currentTime > lastMoo + 1.6) lastMoo = AC.currentTime - .5;
-  const next = lastMoo + .5;
-  if (next > AC.currentTime + 1.1) return;
-  lastMoo = next;
-  moo(AC, master, Math.max(0, next - AC.currentTime));
+  if (muted || testing || !AC || AC.currentTime < mooUntil) return;
+  mooUntil = AC.currentTime + playMoo();
 }
 
 /* ---------- run state ---------- */
@@ -594,20 +565,20 @@ function shop() {
     return b;
   }));
 }
-function start() { initAudio(); primeSpeech(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
+function start() { initAudio(); if (AC) loadMoos(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
 $('go').onclick = start;
-$('testmoo').onclick = () => {
+$('testmoo').onclick = async () => {
   initAudio();
   if (muted) return mooStatus('Sound is muted. Press M.');
-  if (!speech) return noSpeech('This browser has no speech.');
-  speechPrimed = true; speechFailed = false;
-  mooStatus('Summoning a cow...');
-  speakMoo(true);
+  if (!AC) return mooStatus('This browser has no sound support.');
+  await loadMoos();
+  playMoo();
+  mooStatus(mooBuffers.length ? 'Moo played. Sound: ' + AC.state : 'Clip failed to load, playing the backup moo.');
 };
 const KEYMAP = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right'};
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
-  else if (e.code === 'KeyM') { muted = !muted; if (muted) speech?.cancel(); if (master) master.gain.value = muted ? 0 : .5; }
+  else if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
 });
 addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
 const touches = new Map();
