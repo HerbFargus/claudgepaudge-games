@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Alp Smasher</title>
+<meta name="claude:search" content="Alp Smasher is a low poly 3D downhill game where you are a boulder rolling down the Swiss Alps. Steer to crash through barns, fences and cartoon hikers and cows, earn francs, buy upgrades and grab spike power-ups. An arcade runner for keyboard or touch.">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#9fd3f5;font:14px Verdana,sans-serif;color:#fff;user-select:none;-webkit-user-select:none;touch-action:none}
+canvas{display:block;touch-action:none}
+.hud{position:fixed;pointer-events:none;text-shadow:1px 2px 0 #123,0 0 5px #123}
+#money{right:12px;top:8px;font:30px Impact,"Arial Black",sans-serif;color:#ffd23f}
+#dist{left:0;right:0;top:44px;text-align:center;font:26px Impact,"Arial Black",sans-serif}
+#status{left:12px;bottom:12px;width:min(240px,55vw)}
+.bar{height:14px;margin-top:4px;border:2px solid #123;border-radius:5px;background:#0007;overflow:hidden}
+.bar i{display:block;height:100%}
+#msg{left:0;right:0;top:24%;text-align:center;font:clamp(28px,6vw,54px) Impact,"Arial Black",sans-serif;color:#ffd23f}
+.pop{font:bold 18px Impact,"Arial Black",sans-serif;color:#ffe45c;transform:translate(-50%,-50%)}
+#back{position:fixed;left:10px;top:10px;color:#fff;text-shadow:1px 2px 0 #123}
+#panel{position:fixed;inset:0;display:flex;overflow:auto;background:#0b1e3a66}
+#panel>div{margin:auto;width:min(520px,94vw);padding:14px 16px;text-align:center;background:#3a2718f2;border:4px solid #ffd23f;border-radius:14px}
+h1{margin:0;font:38px Impact,"Arial Black",sans-serif;color:#ffd23f}
+p{margin:6px 0}
+#shop{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px;margin:8px 0}
+#shop button{padding:6px;font:12px Verdana,sans-serif;color:#fff;background:#7a4a24;border:3px solid #241408;border-radius:10px;cursor:pointer}
+#shop button:disabled{opacity:.55;cursor:default}
+#shop b{display:block;font-size:13px}
+#go{font:24px Impact,"Arial Black",sans-serif;padding:8px 36px;border:3px solid #000;border-radius:26px;color:#fff;background:linear-gradient(#8ee33c,#2e8b00);cursor:pointer}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<a id="back" href="../index.html">&larr; All games</a>
+<div id="money" class="hud"></div>
+<div id="dist" class="hud"></div>
+<div id="msg" class="hud"></div>
+<div id="status" class="hud"><span>Boulder</span><div class="bar"><i id="hp"></i></div><div class="bar" id="powerbar"><i id="power"></i></div></div>
+<div id="panel"><div>
+  <h1 id="title">ALP SMASHER</h1>
+  <p id="text">You are a boulder. The village below is not ready.</p>
+  <p id="bank"></p>
+  <div id="shop"></div>
+  <button id="go">ROLL!</button>
+  <p><small>Steer: arrows or A/D, or hold the left or right side of the screen &middot; M mutes<br>Grab the glowing orbs: red spikes, white snow coat, orange rocket</small></p>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const params = new URLSearchParams(location.search);
+const testing = params.has('autotest') || params.has('shot');
+const $ = id => document.getElementById(id);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const SLOPE = .32, HALF = 15;
+const groundY = z => z * SLOPE;
+
+/* ---------- saved progress ---------- */
+const UPGRADES = [
+  {id:'tough', name:'Granite Core', what:'More toughness', cost:150},
+  {id:'size', name:'Bulk', what:'Bigger, hits wider', cost:200},
+  {id:'speed', name:'Momentum', what:'Faster, slows less', cost:180},
+  {id:'steer', name:'Balance', what:'Sharper steering', cost:120},
+  {id:'pay', name:'Sponsorship', what:'+25% francs', cost:250},
+  {id:'spike', name:'Sharper Spikes', what:'Power-ups last longer', cost:180},
+];
+const MAX = 8;
+const save = {money:0, best:0, up:{}};
+if (!testing) try { Object.assign(save, JSON.parse(localStorage.getItem('alpsmasher')) || {}); } catch {}
+const store = () => { if (!testing) try { localStorage.setItem('alpsmasher', JSON.stringify(save)); } catch {} };
+const level = id => save.up[id] || 0;
+const price = u => Math.round(u.cost * 1.7 ** level(u.id));
+
+/* ---------- scene ---------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#9fd3f5');
+scene.fog = new THREE.Fog('#bfe2f7', 60, 190);
+const camera = new THREE.PerspectiveCamera(60, 1, .5, 500);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.fov = camera.aspect < 1 ? 76 : 60; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+scene.add(new THREE.HemisphereLight('#ffffff', '#7c8a9a', 1.7));
+const sun = new THREE.DirectionalLight('#fff4dc', 1.7);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left:-28, right:28, top:40, bottom:-40, far:120});
+scene.add(sun, sun.target);
+
+const mats = new Map();
+const mat = c => mats.get(c) || mats.set(c, new THREE.MeshLambertMaterial({color:c, flatShading:true})).get(c);
+const cube = new THREE.BoxGeometry(1, 1, 1);
+const cone = new THREE.ConeGeometry(1, 1, 6), rockGeo = new THREE.IcosahedronGeometry(1, 0);
+function mesh(parent, geo, color, sx, sy, sz, x, y, z) {
+  const m = new THREE.Mesh(geo, mat(color));
+  m.scale.set(sx, sy, sz); m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
+}
+const box = (p, c, w, h, d, x, y, z) => mesh(p, cube, c, w, h, d, x, y, z);
+
+// the hillside follows the boulder; stripes and tufts move with the distance
+const hill = new THREE.Group(); scene.add(hill);
+function slab(color, width, x, lift) {
+  const m = mesh(hill, new THREE.PlaneGeometry(width, 420), color, 1, 1, 1, x, lift - 170 * SLOPE, -170);
+  m.rotation.x = -Math.PI / 2 - Math.atan(SLOPE); m.castShadow = false; m.receiveShadow = true;
+}
+slab('#7fbf4d', 34, 0, 0); slab('#eef4fb', 90, -62, -.02); slab('#eef4fb', 90, 62, -.02);
+const tufts = Array.from({length:130}, (_, i) => {
+  const m = mesh(scene, rockGeo, i % 3 ? '#6aa83e' : '#f4f8ff', rnd(.3, 1.4), .05, rnd(.3, 1.4), 0, 0, 0);
+  m.castShadow = false; return {m, x:rnd(-17, 17), z:rnd(-170, 15)};
+});
+const peaks = new THREE.Group(); scene.add(peaks);
+for (let i = 0; i < 16; i++) {
+  const x = (i - 7.5) * 26 + rnd(-10, 10), h = rnd(35, 80), z = -210 - rnd(0, 30);
+  mesh(peaks, cone, '#6f86a8', h * .6, h, h * .6, x, h / 2 - 90, z).castShadow = false;
+  mesh(peaks, cone, '#ffffff', h * .215, h * .36, h * .215, x, h * .825 - 90, z + .5).castShadow = false;
+}
+
+/* ---------- the boulder ---------- */
+const ball = new THREE.Group(), stone = new THREE.Group();
+ball.add(stone); scene.add(ball);
+const lump = new THREE.IcosahedronGeometry(1, 1), lp = lump.attributes.position;
+for (let i = 0; i < lp.count; i++) {
+  const v = new THREE.Vector3().fromBufferAttribute(lp, i);
+  v.multiplyScalar(1 + Math.sin(v.x * 7 + v.y * 3) * .07 + Math.cos(v.z * 5 - v.y * 8) * .07);
+  lp.setXYZ(i, v.x, v.y, v.z);
+}
+lump.computeVertexNormals();
+const core = mesh(stone, lump, '#8b8d93', 1, 1, 1, 0, 0, 0);
+const spikes = new THREE.Group(); stone.add(spikes);
+const dirs = new THREE.IcosahedronGeometry(1, 1).attributes.position, seen = new Set();
+for (let i = 0; i < dirs.count; i++) {
+  const v = new THREE.Vector3().fromBufferAttribute(dirs, i).normalize(), key = v.toArray().map(n => n.toFixed(2)).join();
+  if (seen.has(key)) continue;
+  seen.add(key);
+  const s = mesh(spikes, cone, '#d9dde6', .18, .75, .18, ...v.clone().multiplyScalar(1.25).toArray());
+  s.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v);
+}
+
+/* ---------- things on the mountain ---------- */
+// pay: francs, hurt: damage to the boulder, slow: fraction of speed lost, r: hit radius
+const KINDS = {
+  hiker:{pay:2, hurt:0, slow:.01, r:.5, word:['Yodel-ay!', 'Hey!!', 'Wheee!']},
+  cow:{pay:5, hurt:4, slow:.08, r:1, word:['MOOO!', 'Moo?!']},
+  fence:{pay:1, hurt:1, slow:.04, r:1.2},
+  hay:{pay:2, hurt:0, slow:.03, r:.8},
+  barn:{pay:20, hurt:16, slow:.3, r:2.3, word:['CRUNCH!']},
+  chalet:{pay:30, hurt:22, slow:.36, r:2.6, word:['SMASH!']},
+  cart:{pay:60, hurt:8, slow:.15, r:1.3, word:['CHEESE!']},
+  pine:{pay:1, hurt:9, slow:.16, r:.9},
+  crag:{pay:3, hurt:26, slow:.45, r:1.6, word:['CLONK!']},
+};
+const BUILD = {
+  hiker(g) {
+    const shirt = ['#e8483b', '#2f7de1', '#f4c020', '#8d4bd1'][Math.random() * 4 | 0];
+    for (const x of [-.14, .14]) box(g, '#3a3f55', .18, .6, .2, x, .3, 0);
+    box(g, shirt, .55, .65, .34, 0, .92, 0); box(g, '#f2c48d', .34, .34, .34, 0, 1.43, 0); box(g, '#2e7d32', .42, .14, .42, 0, 1.66, 0);
+    for (const x of [-.4, .4]) box(g, shirt, .16, .55, .18, x, .98, 0);
+    box(g, '#8a5a30', .06, 1.3, .06, .56, .65, 0);
+  },
+  cow(g) {
+    box(g, '#f6f4ee', 1.7, .85, .9, 0, .95, 0); box(g, '#2b2626', .55, .87, .5, -.35, .95, .22); box(g, '#f6f4ee', .6, .6, .6, 1.05, 1.35, 0);
+    box(g, '#f0a0ac', .2, .3, .45, 1.42, 1.22, 0); box(g, '#ffd23f', .22, .28, .22, .9, .72, 0);
+    for (const z of [-.28, .28]) box(g, '#e8dcc0', .1, .25, .1, .98, 1.75, z);
+    for (const x of [-.65, .65]) for (const z of [-.3, .3]) box(g, '#2b2626', .2, .55, .2, x, .28, z);
+  },
+  fence(g) {
+    for (const x of [-1.2, 0, 1.2]) box(g, '#8a5a30', .18, .9, .18, x, .45, 0);
+    for (const y of [.4, .72]) box(g, '#a9743f', 2.6, .14, .1, 0, y, 0);
+  },
+  hay(g) { box(g, '#e8c04a', 1.3, .95, 1.1, 0, .48, 0); box(g, '#c79a2c', .18, .99, 1.14, 0, .48, 0); },
+  barn(g) { house(g, '#b23a2e', '#5b4634', 3.6, 2.2, 3); box(g, '#f6f4ee', 1.2, 1.4, .1, 0, .7, 1.53); },
+  chalet(g) {
+    house(g, '#a86b3c', '#4a3524', 4, 2.8, 3.4);
+    box(g, '#f6f4ee', 4.3, .14, .5, 0, 1.55, 1.85);
+    for (const x of [-1.2, 0, 1.2]) box(g, '#ffe89a', .6, .6, .1, x, 2.1, 1.73);
+    box(g, '#3a2a1c', .9, 1.3, .1, 0, .65, 1.73);
+  },
+  cart(g) {
+    box(g, '#8a5a30', 2, .4, 1.2, 0, .7, 0);
+    for (const [x, y] of [[-.55, 1.15], [.15, 1.15], [.75, 1.15], [-.2, 1.65], [.45, 1.65]]) box(g, '#ffd23f', .6, .48, .8, x, y, 0);
+    for (const x of [-.7, .7]) for (const z of [-.68, .68]) box(g, '#2b1a0e', .6, .6, .14, x, .32, z);
+  },
+  pine(g) {
+    box(g, '#6b4226', .35, 1, .35, 0, .5, 0);
+    for (let k = 0; k < 3; k++) mesh(g, cone, k === 2 ? '#3c8c52' : '#22703c', 1.3 - k * .3, 1.4, 1.3 - k * .3, 0, 1.45 + k * .75, 0);
+  },
+  crag(g) { mesh(g, rockGeo, '#5d6068', 1.7, 1.5, 1.4, 0, .8, 0); mesh(g, rockGeo, '#767a84', .9, 1.1, .9, 1, .5, .4); mesh(g, rockGeo, '#ffffff', .8, .35, .8, -.2, 2.1, 0); },
+};
+function house(g, wall, roof, w, h, d) {
+  // walls are built from planks and slabs so they break apart
+  for (let i = 0; i < 4; i++) for (const z of [-d / 2, d / 2]) box(g, wall, w / 4 - .03, h, .22, -w / 2 + w / 8 + i * w / 4, h / 2, z);
+  for (let i = 0; i < 3; i++) for (const x of [-w / 2, w / 2]) box(g, wall, .22, h, d / 3 - .03, x, h / 2, -d / 2 + d / 6 + i * d / 3);
+  for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+    const slabMesh = box(g, roof, w * .62, .18, (d + .6) / 3 - .04, side * w * .27, h + .55, -d / 2 - .3 + (d + .6) / 6 + i * (d + .6) / 3);
+    slabMesh.rotation.z = -side * .55;
+  }
+}
+
+/* ---------- sound ---------- */
+let AC = null, master, noise, rumble, muted = false;
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = muted ? 0 : .5; master.connect(AC.destination);
+    noise = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const src = AC.createBufferSource(), low = AC.createBiquadFilter();
+    src.buffer = noise; src.loop = true; low.type = 'lowpass'; low.frequency.value = 130;
+    rumble = AC.createGain(); rumble.gain.value = 0;
+    src.connect(low).connect(rumble).connect(master); src.start();
+  } catch { AC = null; }
+}
+function tone(freq, dur, type, vol, slide, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(master); o.start(t); o.stop(t + dur + .02);
+}
+function crunch(vol) {
+  if (!AC) return;
+  const t = AC.currentTime, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noise; f.type = 'lowpass'; f.frequency.setValueAtTime(3000, t); f.frequency.exponentialRampToValueAtTime(150, t + .4);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .45);
+  s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t + .5);
+}
+
+/* ---------- run state ---------- */
+let things = [], debris = [], pops = [], run = null, state = 'menu', clock = 0, msgTime = 0, shake = 0;
+const keys = {left:false, right:false};
+const flash = (text, secs = 1.6) => { $('msg').textContent = text; msgTime = secs; };
+
+function clear() {
+  for (const t of things) scene.remove(t.g);
+  for (const d of debris) scene.remove(d.m);
+  for (const p of pops) p.el.remove();
+  things = []; debris = []; pops = [];
+}
+function reset() {
+  clear();
+  const maxHp = 100 + level('tough') * 25;
+  run = {x:0, z:0, vx:0, v:14, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
+    spike:0, snow:0, rocket:0, village:500, smashed:0};
+  msgTime = 0; $('msg').textContent = ''; stone.rotation.set(0, 0, 0);
+}
+
+function spawn(kind, x, z, power) {
+  const g = new THREE.Group();
+  g.position.set(x, groundY(z), z);
+  if (power) {
+    const color = {spike:'#ff3b4e', snow:'#ffffff', rocket:'#ff9a2e'}[power];
+    mesh(g, rockGeo, color, .8, .8, .8, 0, 1.4, 0);
+    mesh(g, new THREE.TorusGeometry(1.25, .1, 5, 16), '#ffe45c', 1, 1, 1, 0, 1.4, 0);
+    things.push({g, power, x, z, r:1.4});
+  } else {
+    BUILD[kind](g);
+    if (kind === 'cow') g.rotation.y = rnd(0, 6);
+    things.push({g, kind, x, z, r:KINDS[kind].r, walk:kind === 'hiker' ? rnd(-1.5, 1.5) : 0});
+  }
+  scene.add(g);
+}
+function populate() {
+  while (run.nextRow > run.z - 170) {
+    const z = run.nextRow, far = -z, hard = clamp(far / 2000, 0, 1);
+    const roll = Math.random();
+    if (roll < .09) spawn('barn', rnd(-10, 10), z);
+    else if (roll < .14) spawn('chalet', rnd(-10, 10), z);
+    else if (roll < .17) spawn('cart', rnd(-11, 11), z);
+    else if (roll < .3) { const x = rnd(-9, 9); for (let i = -1; i <= 1; i++) spawn('fence', x + i * 2.7, z); }
+    else if (roll < .45) { const x = rnd(-9, 9); for (let i = 0; i < 3; i++) spawn('cow', x + rnd(-4, 4), z + rnd(-3, 3)); }
+    else if (roll < .65) { const x = rnd(-9, 9); for (let i = 0; i < 4; i++) spawn('hiker', x + rnd(-4, 4), z + rnd(-3, 3)); }
+    else if (roll < .72) for (let i = 0; i < 3; i++) spawn('hay', rnd(-12, 12), z + rnd(-3, 3));
+    // trees and crags thicken further down the mountain
+    const obstacles = 1 + Math.floor(Math.random() * (1.4 + hard * 3));
+    for (let i = 0; i < obstacles; i++) spawn(Math.random() < .28 + hard * .3 ? 'crag' : 'pine', rnd(-HALF, HALF), z + rnd(-6, 6));
+    for (const side of [-1, 1]) spawn('pine', side * rnd(HALF + 2, HALF + 9), z + rnd(-6, 6));
+    if (z <= run.nextPower) {
+      const p = Math.random();
+      spawn(null, rnd(-9, 9), z + 7, p < .55 ? 'spike' : p < .8 ? 'snow' : 'rocket');
+      run.nextPower -= rnd(130, 200);
+    }
+    run.nextRow -= 14;
+  }
+}
+
+function fling(object, vx, vy, vz, spin, life) {
+  scene.attach(object);
+  debris.push({m:object, vx, vy, vz, sx:rnd(-spin, spin), sy:rnd(-spin, spin), sz:rnd(-spin, spin), life});
+  while (debris.length > 220) scene.remove(debris.shift().m);
+}
+// popups ride along with the boulder so they stay in view
+function popup(text, x, height) {
+  const el = document.createElement('div');
+  el.className = 'hud pop'; el.textContent = text; document.body.append(el);
+  pops.push({el, x:x + rnd(-1.5, 1.5), height:height + rnd(-.8, .8), life:.9});
+  while (pops.length > 8) pops.shift().el.remove();
+}
+function puff(x, y, z, color, n) {
+  for (let i = 0; i < n; i++) {
+    const s = rnd(.12, .4), m = mesh(scene, rockGeo, color, s, s, s, x, y, z);
+    m.castShadow = false;
+    debris.push({m, vx:rnd(-8, 8), vy:rnd(3, 10), vz:-run.v * rnd(.2, .9), sx:5, sy:5, sz:0, life:rnd(.4, .9)});
+  }
+}
+
+const radius = () => run.r + (run.snow > 0 ? .9 : 0);
+function smash(t) {
+  const k = KINDS[t.kind], spiky = run.spike > 0, heavy = run.snow > 0 || run.rocket > 0;
+  const pay = Math.round(k.pay * (1 + level('pay') * .25) * (spiky ? 2 : 1));
+  run.earned += pay; run.smashed++;
+  popup(`+${pay}`, t.x, 3.5);
+  if (k.word && Math.random() < .7) popup(k.word[Math.random() * k.word.length | 0], t.x, 5.5);
+  if (!spiky && !heavy) {
+    run.hp -= k.hurt;
+    run.v *= 1 - k.slow * (1 - level('speed') * .06);
+    shake = Math.max(shake, k.hurt / 30);
+  }
+  const push = (t.g.position.x - run.x) * 3;
+  if (t.kind === 'hiker' || t.kind === 'cow') {
+    fling(t.g, push + rnd(-6, 6), rnd(12, 19), -run.v * rnd(.7, 1.3), 9, 2.5);
+    if (t.kind === 'cow') tone(150, .5, 'sawtooth', .16, 110);
+    else tone(rnd(500, 700), .25, 'square', .08, 1100);
+  } else {
+    // break it into its pieces
+    t.g.updateMatrixWorld();
+    for (const part of [...t.g.children]) fling(part, push + rnd(-9, 9), rnd(5, 15), -run.v * rnd(.3, 1.1), 8, 1.8);
+    scene.remove(t.g);
+    puff(t.g.position.x, t.g.position.y + 1, t.z, t.kind === 'hay' ? '#e8c04a' : '#d8cbb4', 6);
+    crunch(clamp(k.r / 3, .15, .8));
+  }
+  tone(880 + Math.min(run.smashed % 12, 11) * 60, .1, 'triangle', .1, 0, .03);
+}
+function grab(t) {
+  const extra = 1 + level('spike') * .18;
+  scene.remove(t.g);
+  if (t.power === 'spike') { run.spike = 6 * extra; flash('SPIKY BOULDER!'); }
+  else if (t.power === 'snow') { run.snow = 7 * extra; run.hp = Math.min(run.maxHp, run.hp + 25); flash('SNOW COAT!'); }
+  else { run.rocket = 3.5 * extra; flash('ROCKET ROCK!'); }
+  [523, 659, 784, 1047].forEach((f, i) => tone(f, .15, 'square', .12, 0, i * .07));
+}
+function finish() {
+  state = 'over';
+  const metres = Math.floor(-run.z), record = metres > save.best;
+  save.money += run.earned; if (record) save.best = metres; store();
+  puff(run.x, groundY(run.z) + 1, run.z, '#8b8d93', 30); crunch(.9);
+  ball.visible = false;
+  if (testing) return;
+  setTimeout(() => {
+    if (state !== 'over') return;
+    $('title').textContent = record ? 'NEW RECORD!' : 'CRUMBLED!';
+    $('text').textContent = `You rolled ${metres} m, smashed ${run.smashed} things and earned CHF ${run.earned}.`;
+    $('go').textContent = 'ROLL AGAIN';
+    shop(); $('panel').hidden = false;
+  }, 1200);
+}
+
+function step(dt) {
+  clock += dt;
+  if (state === 'play') {
+    const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), grip = 13 + level('steer') * 1.8;
+    run.vx += (steer * grip - run.vx) * Math.min(1, (4 + level('steer') * .5) * dt);
+    const top = 25 + level('speed') * 2 + clamp(-run.z / 100, 0, 14) + (run.rocket > 0 ? 22 : 0);
+    run.v += (top - run.v) * Math.min(1, (run.rocket > 0 ? 3 : .45 + level('speed') * .05) * dt);
+    run.x += run.vx * dt; run.z -= run.v * dt;
+    if (Math.abs(run.x) > HALF) { run.x = Math.sign(run.x) * HALF; run.vx *= -.4; }
+    for (const p of ['spike', 'snow', 'rocket']) run[p] = Math.max(0, run[p] - dt);
+    // the mountain wears you down, faster the further you get
+    if (!run.spike && !run.snow) run.hp -= (1.6 - run.z / 450) * dt;
+    populate();
+    const r = radius();
+    for (const t of things) {
+      if (t.gone) continue;
+      if (t.walk) { t.x = clamp(t.x + t.walk * dt, -HALF, HALF); t.g.position.x = t.x; }
+      if (Math.hypot(t.x - run.x, t.z - run.z) < r * .9 + t.r) { t.gone = true; t.power ? grab(t) : smash(t); }
+    }
+    if (-run.z >= run.village) {
+      const bonus = Math.round(run.village / 20 * (1 + level('pay') * .25));
+      run.earned += bonus; flash(`${run.village} m!  +CHF ${bonus}`, 2); run.village += 500;
+    }
+    if (run.hp <= 0) { run.hp = 0; finish(); }
+  }
+  things = things.filter(t => {
+    if (t.gone) return false;
+    if (t.z > run.z + 20) { scene.remove(t.g); return false; }
+    if (t.power) t.g.rotation.y += dt * 2.5;
+    return true;
+  });
+  debris = debris.filter(d => {
+    d.life -= dt;
+    if (d.life <= 0) { scene.remove(d.m); return false; }
+    d.vy -= 30 * dt;
+    const p = d.m.position;
+    p.x += d.vx * dt; p.y += d.vy * dt; p.z += d.vz * dt;
+    d.m.rotation.x += d.sx * dt; d.m.rotation.y += d.sy * dt; d.m.rotation.z += d.sz * dt;
+    if (p.y < groundY(p.z) + .2) { p.y = groundY(p.z) + .2; d.vy = Math.abs(d.vy) * .4; d.vx *= .7; d.vz *= .7; }
+    return true;
+  });
+}
+
+function draw(dt) {
+  const r = radius(), y = groundY(run.z);
+  ball.position.set(run.x, y + r, run.z);
+  core.scale.setScalar(r);
+  core.material = mat(run.snow > 0 ? '#f2f7ff' : run.rocket > 0 ? '#c9682f' : run.spike > 0 ? '#6d4a55' : '#8b8d93');
+  spikes.scale.setScalar(r);
+  spikes.visible = run.spike > 0 && (run.spike > 1.5 || Math.floor(clock * 8) % 2 === 0);
+  if (state === 'play') {
+    stone.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), -run.v * dt / r);
+    stone.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), -run.vx * dt / r);
+    if (run.rocket > 0) puff(run.x, y + r, run.z + r, '#ff9a2e', 1);
+    else if (Math.random() < dt * 14) puff(run.x, y + .2, run.z + r * .5, '#cfe0b8', 1);
+  }
+  hill.position.set(0, y, run.z);
+  peaks.position.set(0, y, run.z);
+  for (const t of tufts) {
+    while (t.z > run.z + 15) t.z -= 185;
+    while (t.z < run.z - 170) t.z += 185;
+    t.m.position.set(t.x, groundY(t.z) + .02, t.z);
+  }
+  shake *= Math.exp(-6 * dt);
+  camera.position.set(run.x * .6 + rnd(-shake, shake), y + 10 + r * 2 + rnd(-shake, shake), run.z + 12 + r * 2);
+  camera.lookAt(run.x * .8, y - 4, run.z - 15);
+  sun.position.set(run.x - 20, y + 40, run.z + 5); sun.target.position.set(0, y - 6, run.z - 20);
+  pops = pops.filter(p => {
+    p.life -= dt; p.height += dt * 3;
+    if (p.life <= 0) { p.el.remove(); return false; }
+    const v = new THREE.Vector3(p.x, y + p.height, run.z - 3).project(camera);
+    p.el.style.cssText = `left:${(v.x + 1) * innerWidth / 2}px;top:${(1 - v.y) * innerHeight / 2}px;opacity:${clamp(p.life * 2, 0, 1)}`;
+    return true;
+  });
+  const playing = state !== 'menu';
+  $('status').hidden = !playing;
+  $('money').textContent = `CHF ${playing ? run.earned : save.money}`;
+  $('dist').textContent = playing ? `${Math.floor(-run.z)} m` : '';
+  const frac = run.hp / run.maxHp, power = Math.max(run.spike, run.snow, run.rocket);
+  $('hp').style.cssText = `width:${frac * 100}%;background:${frac > .5 ? '#4ade80' : frac > .25 ? '#ffd23f' : '#ff3b4e'}`;
+  $('powerbar').hidden = !power;
+  $('power').style.cssText = `width:${clamp(power / 8, 0, 1) * 100}%;background:#ff7ad9`;
+  renderer.render(scene, camera);
+}
+
+/* ---------- shop and input ---------- */
+function shop() {
+  $('bank').textContent = `Bank: CHF ${save.money}` + (save.best ? ` · Best: ${save.best} m` : '');
+  $('shop').replaceChildren(...UPGRADES.map(u => {
+    const b = document.createElement('button'), n = level(u.id);
+    b.type = 'button';
+    b.innerHTML = `<b>${u.name} ${n}/${MAX}</b>${u.what}<br>${n >= MAX ? 'MAXED' : 'CHF ' + price(u)}`;
+    b.disabled = n >= MAX || save.money < price(u);
+    b.onclick = () => {
+      initAudio(); save.money -= price(u); save.up[u.id] = n + 1; store(); tone(660, .12, 'square', .12, 1320); shop();
+      if (state === 'menu') reset();
+    };
+    return b;
+  }));
+}
+function start() { initAudio(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
+$('go').onclick = start;
+const KEYMAP = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right'};
+addEventListener('keydown', e => {
+  if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+  else if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
+});
+addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
+const touches = new Map();
+function touched() {
+  keys.left = [...touches.values()].some(x => x < innerWidth / 2);
+  keys.right = [...touches.values()].some(x => x >= innerWidth / 2);
+}
+renderer.domElement.addEventListener('pointerdown', e => { touches.set(e.pointerId, e.clientX); touched(); });
+addEventListener('pointermove', e => { if (touches.has(e.pointerId)) { touches.set(e.pointerId, e.clientX); touched(); } });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { if (touches.delete(e.pointerId)) touched(); });
+addEventListener('blur', () => { touches.clear(); keys.left = keys.right = false; });
+
+/* ---------- autopilot, used for balancing ---------- */
+function bot() {
+  let bestX = run.x, bestScore = -1e9;
+  for (let x = -HALF + 1; x <= HALF - 1; x += 1.5) {
+    let score = -Math.abs(x - run.x) * .6;
+    for (const t of things) {
+      const ahead = run.z - t.z;
+      if (ahead < 0 || ahead > 28 || Math.abs(t.x - x) > radius() + t.r) continue;
+      const k = KINDS[t.kind];
+      score += t.power ? 60 : run.spike || run.snow ? k.pay : k.pay * .3 - k.hurt * 4;
+    }
+    if (score > bestScore) { bestScore = score; bestX = x; }
+  }
+  keys.left = bestX < run.x - .7; keys.right = bestX > run.x + .7;
+}
+
+window.alp = {step, draw, start, keys, get run() { return run; }, get state() { return state; }};
+reset(); shop(); populate();
+if (params.has('autotest')) {
+  const results = {};
+  for (const [name, lv] of [['new', 0], ['mid', 4], ['max', MAX]]) {
+    for (const u of UPGRADES) save.up[u.id] = lv;
+    const runs = [];
+    for (let n = 0; n < 8; n++) {
+      reset(); state = 'play';
+      let t = 0;
+      while (state === 'play' && t < 400) { bot(); step(1 / 30); t += 1 / 30; }
+      runs.push([Math.round(t), Math.floor(-run.z), run.earned]);
+    }
+    const mid = i => runs.map(r => r[i]).sort((a, b) => a - b)[4];
+    results[name] = {seconds:mid(0), metres:mid(1), francs:mid(2)};
+  }
+  document.title = 'AUTOTEST ' + JSON.stringify(results);
+} else if (params.has('shot')) {
+  state = 'play'; $('panel').hidden = true; $('back').hidden = true;
+  for (let i = 0; i < 30 * Number(params.get('shot')); i++) { bot(); step(1 / 30); }
+  run.spike = 4; msgTime = 0; $('msg').textContent = '';
+  renderer.setAnimationLoop(() => draw(0));
+} else {
+  let last = performance.now();
+  renderer.setAnimationLoop(now => {
+    const dt = clamp((now - last) / 1000, 0, .05); last = now;
+    step(dt / 2); step(dt / 2);
+    if (msgTime > 0 && (msgTime -= dt) <= 0) $('msg').textContent = '';
+    if (rumble) rumble.gain.value = state === 'play' ? clamp(run.v / 40, 0, 1) * .5 : 0;
+    draw(dt);
+  });
+}
+</script>
+</body>
+</html>
