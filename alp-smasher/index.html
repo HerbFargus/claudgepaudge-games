@@ -176,7 +176,7 @@ for (let i = 0; i < dirs.count; i++) {
 /* ---------- things on the mountain ---------- */
 // pay: francs, hurt: damage to the boulder, slow: fraction of speed lost, r: hit radius
 const KINDS = {
-  hiker:{pay:2, hurt:0, slow:.01, r:.5, word:['Yodel-ay!', 'Hey!!', 'Wheee!']},
+  hiker:{pay:2, hurt:0, slow:.01, r:.5, word:['Yodel-ay-hee-hoo!', 'Holdrio!', 'Juhuuu!']},
   cow:{pay:5, hurt:4, slow:.08, r:1, word:['MOOO!', 'Moo?!']},
   fence:{pay:1, hurt:1, slow:.04, r:1.2},
   hay:{pay:2, hurt:0, slow:.03, r:.8},
@@ -188,11 +188,26 @@ const KINDS = {
 };
 const BUILD = {
   hiker(g) {
-    const shirt = ['#e8483b', '#2f7de1', '#f4c020', '#8d4bd1'][Math.random() * 4 | 0];
-    for (const x of [-.14, .14]) box(g, '#3a3f55', .18, .6, .2, x, .3, 0);
-    box(g, shirt, .55, .65, .34, 0, .92, 0); box(g, '#f2c48d', .34, .34, .34, 0, 1.43, 0); box(g, '#2e7d32', .42, .14, .42, 0, 1.66, 0);
-    for (const x of [-.4, .4]) box(g, shirt, .16, .55, .18, x, .98, 0);
-    box(g, '#8a5a30', .06, 1.3, .06, .56, .65, 0);
+    const pick = list => list[Math.random() * list.length | 0];
+    const skin = '#f2c48d', leather = pick(['#7a4a22', '#8b5a2b', '#5f3a1c']), socks = pick(['#f4f1e6', '#b8342a', '#2f7d46']);
+    for (const x of [-.15, .15]) {
+      box(g, '#3a2414', .22, .14, .3, x, .07, .03); // shoes
+      box(g, socks, .18, .28, .2, x, .28, 0);
+      box(g, skin, .16, .16, .18, x, .5, 0); // bare knees
+      box(g, leather, .24, .22, .28, x, .68, 0); // short leather legs
+    }
+    box(g, leather, .56, .16, .36, 0, .85, 0);
+    box(g, '#f8f6ef', .54, .5, .32, 0, 1.17, 0); // white shirt
+    for (const z of [-.175, .175]) { // braces, front and back, with the chest strap
+      for (const x of [-.17, .17]) box(g, leather, .08, .5, .03, x, 1.17, z);
+      box(g, leather, .42, .13, .035, 0, 1.12, z);
+      box(g, '#e8d9a8', .08, .08, .04, 0, 1.12, z * 1.04);
+    }
+    for (const x of [-.37, .37]) { box(g, '#f8f6ef', .17, .28, .19, x, 1.27, 0); box(g, skin, .13, .32, .14, x, .97, 0); }
+    box(g, skin, .34, .34, .34, 0, 1.59, 0);
+    box(g, '#6b3d1e', .26, .08, .05, 0, 1.52, .18); box(g, '#6b3d1e', .26, .08, .05, 0, 1.52, -.18); // moustache
+    box(g, '#2e6b32', .52, .07, .52, 0, 1.79, 0); box(g, '#2e6b32', .34, .2, .34, 0, 1.91, 0);
+    box(g, pick(['#ffffff', '#e8483b']), .05, .3, .12, .19, 2.02, 0); // feather
   },
   cow(g) {
     box(g, '#f6f4ee', 1.7, .85, .9, 0, .95, 0); box(g, '#2b2626', .55, .87, .5, -.35, .95, .22); box(g, '#f6f4ee', .6, .6, .6, 1.05, 1.35, 0);
@@ -324,6 +339,42 @@ function moos() {
   if (at > AC.currentTime + .6) return; // don't run on long after the herd has gone
   nextMoo = at + .14;
   playMoo(at);
+}
+
+/* ---------- yodelling ---------- */
+// the voice flips between chest and head, "o" down low and "ee" up high, then slides off on a long "hoo"
+function yodel(ctx, out, delay = 0) {
+  const t = ctx.currentTime + delay, base = rnd(190, 290), pace = rnd(.085, .12);
+  const leaps = [[1, 2.5, 1.5, 3, 1.25, 2.5], [1.5, 3, 1, 2, 1.5, 3], [1, 2, 2.5, 1.25, 3, 2]][Math.random() * 3 | 0];
+  const voice = ctx.createOscillator(), amp = ctx.createGain(), wobble = ctx.createOscillator(), depth = ctx.createGain();
+  voice.type = 'sawtooth';
+  const mouth = [ctx.createBiquadFilter(), ctx.createBiquadFilter()];
+  for (const [i, f] of mouth.entries()) { f.type = 'bandpass'; f.Q.value = i ? 9 : 4; voice.connect(f).connect(amp); }
+  leaps.forEach((ratio, i) => {
+    const at = t + i * pace, high = ratio >= 2;
+    voice.frequency.setTargetAtTime(base * ratio, at, .008);
+    mouth[0].frequency.setTargetAtTime(high ? 320 : 520, at, .012);
+    mouth[1].frequency.setTargetAtTime(high ? 2300 : 900, at, .012);
+  });
+  const tail = t + leaps.length * pace, end = tail + rnd(.45, .7);
+  voice.frequency.setTargetAtTime(base * 2.6, tail, .01);
+  voice.frequency.exponentialRampToValueAtTime(base * .8, end);
+  mouth[0].frequency.setTargetAtTime(360, tail, .02); mouth[1].frequency.setTargetAtTime(750, tail, .02);
+  wobble.frequency.value = 9; depth.gain.setValueAtTime(0, t); depth.gain.setValueAtTime(base * .14, tail);
+  wobble.connect(depth).connect(voice.frequency);
+  amp.gain.setValueAtTime(.001, t); amp.gain.exponentialRampToValueAtTime(.55, t + .03);
+  amp.gain.setValueAtTime(.55, end - .15); amp.gain.exponentialRampToValueAtTime(.001, end);
+  amp.connect(out);
+  for (const o of [voice, wobble]) { o.start(t); o.stop(end + .05); }
+}
+let nextYodel = 0;
+// hikers hit together overlap a little, but never queue up for long
+function yodels() {
+  if (!AC || muted || testing) return;
+  const at = Math.max(AC.currentTime, nextYodel);
+  if (at > AC.currentTime + .7) return;
+  nextYodel = at + .35;
+  yodel(AC, master, at - AC.currentTime);
 }
 
 /* ---------- chase music ---------- */
@@ -467,11 +518,22 @@ function reset() {
   clear();
   const maxHp = 100 + level('tough') * 25;
   landAt = null;
-  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:10, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
+  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:10, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110, nextCoins:-55,
     spike:0, snow:0, rocket:0, village:500, smashed:0};
   msgTime = 0; $('msg').textContent = ''; stone.rotation.set(0, 0, 0);
 }
 
+const coinGeo = new THREE.CylinderGeometry(.6, .6, .14, 14).rotateX(Math.PI / 2);
+function spawnCoin(x, z) {
+  const g = new THREE.Group();
+  g.position.set(x, groundY(x, z), z);
+  mesh(g, coinGeo, '#ffc928', 1, 1, 1, 0, 1.1, 0);
+  for (const side of [-.09, .09]) { // a little Swiss cross on each face
+    box(g, '#fff3b0', .5, .16, .04, 0, 1.1, side); box(g, '#fff3b0', .16, .5, .04, 0, 1.1, side);
+  }
+  scene.add(g);
+  things.push({g, power:'coin', x, z, r:.9});
+}
 function spawn(kind, x, z, power) {
   const g = new THREE.Group();
   g.position.set(x, groundY(x, z) - (kind === 'barn' || kind === 'chalet' ? .5 : .12), z);
@@ -506,6 +568,12 @@ function populate() {
       const p = Math.random();
       spawn(null, rnd(-9, 9), z + 7, p < .55 ? 'spike' : p < .8 ? 'snow' : 'rocket');
       run.nextPower -= rnd(130, 200);
+    }
+    // a winding trail of coins every few rows
+    if (z <= run.nextCoins) {
+      const from = rnd(-9, 9), bend = rnd(-4, 4), count = 5 + (Math.random() * 4 | 0);
+      for (let i = 0; i < count; i++) spawnCoin(clamp(from + Math.sin(i / count * Math.PI) * bend, -12, 12), z - i * 2.6);
+      run.nextCoins -= rnd(55, 95);
     }
     run.nextRow -= 14;
   }
@@ -547,7 +615,7 @@ function smash(t) {
   if (t.kind === 'hiker' || t.kind === 'cow') {
     fling(t.g, push + rnd(-6, 6), rnd(12, 19), -run.v * rnd(.7, 1.3), 9, 2.5);
     if (t.kind === 'cow') moos();
-    else tone(rnd(500, 700), .25, 'square', .08, 1100);
+    else yodels();
   } else {
     // break it into its pieces
     t.g.updateMatrixWorld();
@@ -558,9 +626,18 @@ function smash(t) {
   }
   tone(880 + Math.min(run.smashed % 12, 11) * 60, .1, 'triangle', .1, 0, .03);
 }
+let coinRun = 0, coinTime = 0;
 function grab(t) {
   const extra = 1 + level('spike') * .18;
   scene.remove(t.g);
+  if (t.power === 'coin') {
+    run.earned += Math.round(3 * (1 + level('pay') * .25) * (run.spike > 0 ? 2 : 1));
+    // each coin in a quick string rings a step higher
+    coinRun = clock - coinTime < .6 ? coinRun + 1 : 0; coinTime = clock;
+    const ring = 988 * 2 ** (Math.min(coinRun, 10) / 12);
+    tone(ring, .07, 'square', .07); tone(ring * 1.5, .22, 'square', .07, 0, .06);
+    return;
+  }
   if (t.power === 'spike') { run.spike = 6 * extra; flash('SPIKY BOULDER!'); }
   else if (t.power === 'snow') { run.snow = 7 * extra; run.hp = Math.min(run.maxHp, run.hp + 25); flash('SNOW COAT!'); }
   else { run.rocket = 3.5 * extra; flash('ROCKET ROCK!'); }
@@ -732,14 +809,14 @@ function bot() {
       const ahead = run.z - t.z;
       if (ahead < 0 || ahead > 28 || Math.abs(t.x - x) > radius() + t.r) continue;
       const k = KINDS[t.kind];
-      score += t.power ? 60 : run.spike || run.snow ? k.pay : k.pay * .3 - k.hurt * 4;
+      score += t.power === 'coin' ? 8 : t.power ? 60 : run.spike || run.snow ? k.pay : k.pay * .3 - k.hurt * 4;
     }
     if (score > bestScore) { bestScore = score; bestX = x; }
   }
   keys.left = bestX < run.x - .7; keys.right = bestX > run.x + .7;
 }
 
-window.alp = {moo, step, draw, start, keys, get run() { return run; }, get state() { return state; }};
+window.alp = {yodel, moo, step, draw, start, keys, get run() { return run; }, get state() { return state; }};
 reset(); shop(); populate();
 if (params.has('autotest')) {
   const results = {};
