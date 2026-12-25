@@ -53,8 +53,19 @@ const testing = params.has('autotest') || params.has('shot');
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const SLOPE = .32, HALF = 15;
-const groundY = z => z * SLOPE;
+const SLOPE = .52, HALF = 15;
+// the lie of the land: a steep slope, hummocks, and a mountain wall on each side
+const slopeY = z => z * SLOPE;
+const bumps = (x, z) => 1.15 * Math.sin(z * .16 + Math.sin(x * .13) * 2) * Math.cos(x * .21 + z * .05)
+  + .6 * Math.sin(x * .33 - z * .27) + .3 * Math.sin(z * .5 + x * .41);
+function wallY(x, z) {
+  const over = Math.abs(x) - HALF;
+  if (over <= 0) return 0;
+  const side = x > 0 ? 1.7 : 0;
+  const ridge = 1 + .32 * Math.sin(z * .07 + side) + .2 * Math.sin(z * .19 + over * .23 + side);
+  return Math.min(Math.pow(over, 1.45) * .62, 24 + over * .25) * ridge + Math.min(over, 8) * .3 * Math.sin(z * .43 + x * .7);
+}
+const groundY = (x, z) => slopeY(z) + bumps(x, z) + wallY(x, z);
 
 /* ---------- saved progress ---------- */
 const UPGRADES = [
@@ -99,22 +110,45 @@ function mesh(parent, geo, color, sx, sy, sz, x, y, z) {
 }
 const box = (p, c, w, h, d, x, y, z) => mesh(p, cube, c, w, h, d, x, y, z);
 
-// the hillside follows the boulder; stripes and tufts move with the distance
-const hill = new THREE.Group(); scene.add(hill);
-function slab(color, width, x, lift) {
-  const m = mesh(hill, new THREE.PlaneGeometry(width, 420), color, 1, 1, 1, x, lift - 170 * SLOPE, -170);
-  m.rotation.x = -Math.PI / 2 - Math.atan(SLOPE); m.castShadow = false; m.receiveShadow = true;
+// a patch of terrain that follows the boulder, rebuilt as it moves on by one grid square
+const CELL = 2.5, NX = 48, NZ = 84;
+// unshared corners, so every facet gets one crisp colour
+const land = new THREE.PlaneGeometry(NX * CELL, NZ * CELL, NX, NZ).rotateX(-Math.PI / 2).toNonIndexed();
+const landPos = land.attributes.position, baseX = [], baseZ = [];
+for (let i = 0; i < landPos.count; i++) { baseX.push(landPos.getX(i)); baseZ.push(landPos.getZ(i)); }
+land.setAttribute('color', new THREE.BufferAttribute(new Float32Array(landPos.count * 3), 3));
+const hill = new THREE.Mesh(land, new THREE.MeshLambertMaterial({vertexColors:true, flatShading:true}));
+hill.receiveShadow = true; hill.frustumCulled = false; scene.add(hill);
+const shade = Object.fromEntries(Object.entries({grass:'#78b845', lush:'#5f9e3a', snow:'#eef4fb', rock:'#7d8089', dark:'#5f636d'}).map(([k, v]) => [k, new THREE.Color(v)]));
+let landAt = null;
+function shapeLand(z) {
+  const centre = Math.round(z / CELL) * CELL - 85;
+  if (centre === landAt) return;
+  landAt = centre;
+  const colors = land.attributes.color;
+  for (let i = 0; i < landPos.count; i += 3) {
+    let x = 0, wz = 0;
+    for (let k = i; k < i + 3; k++) {
+      const vx = baseX[k], vz = baseZ[k] + centre;
+      landPos.setXYZ(k, vx, groundY(vx, vz), vz);
+      x += vx / 3; wz += vz / 3;
+    }
+    const rise = wallY(x, wz), patch = Math.sin(x * .19 + wz * .11) + Math.sin(x * .07 - wz * .23);
+    const c = rise > 15 + Math.sin(wz * .3 + x) * 3 ? shade.snow : rise > 3 ? (patch > 0 ? shade.rock : shade.dark)
+      : patch > 1.05 ? shade.snow : patch < -.6 ? shade.lush : shade.grass;
+    for (let k = i; k < i + 3; k++) colors.setXYZ(k, c.r, c.g, c.b);
+  }
+  landPos.needsUpdate = colors.needsUpdate = true;
 }
-slab('#7fbf4d', 34, 0, 0); slab('#eef4fb', 90, -62, -.02); slab('#eef4fb', 90, 62, -.02);
 const tufts = Array.from({length:130}, (_, i) => {
   const m = mesh(scene, rockGeo, i % 3 ? '#6aa83e' : '#f4f8ff', rnd(.3, 1.4), .05, rnd(.3, 1.4), 0, 0, 0);
-  m.castShadow = false; return {m, x:rnd(-17, 17), z:rnd(-170, 15)};
+  m.castShadow = false; return {m, x:rnd(-15, 15), z:rnd(-170, 15)};
 });
 const peaks = new THREE.Group(); scene.add(peaks);
 for (let i = 0; i < 16; i++) {
   const x = (i - 7.5) * 26 + rnd(-10, 10), h = rnd(35, 80), z = -210 - rnd(0, 30);
-  mesh(peaks, cone, '#6f86a8', h * .6, h, h * .6, x, h / 2 - 90, z).castShadow = false;
-  mesh(peaks, cone, '#ffffff', h * .215, h * .36, h * .215, x, h * .825 - 90, z + .5).castShadow = false;
+  mesh(peaks, cone, '#6f86a8', h * .6, h, h * .6, x, h / 2 - 210 * SLOPE - 12, z).castShadow = false;
+  mesh(peaks, cone, '#ffffff', h * .215, h * .36, h * .215, x, h * .825 - 210 * SLOPE - 12, z + .5).castShadow = false;
 }
 
 /* ---------- the boulder ---------- */
@@ -244,14 +278,15 @@ function clear() {
 function reset() {
   clear();
   const maxHp = 100 + level('tough') * 25;
-  run = {x:0, z:0, vx:0, v:14, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
+  landAt = null;
+  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:14, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
     spike:0, snow:0, rocket:0, village:500, smashed:0};
   msgTime = 0; $('msg').textContent = ''; stone.rotation.set(0, 0, 0);
 }
 
 function spawn(kind, x, z, power) {
   const g = new THREE.Group();
-  g.position.set(x, groundY(z), z);
+  g.position.set(x, groundY(x, z) - (kind === 'barn' || kind === 'chalet' ? .5 : .12), z);
   if (power) {
     const color = {spike:'#ff3b4e', snow:'#ffffff', rocket:'#ff9a2e'}[power];
     mesh(g, rockGeo, color, .8, .8, .8, 0, 1.4, 0);
@@ -347,7 +382,7 @@ function finish() {
   state = 'over';
   const metres = Math.floor(-run.z), record = metres > save.best;
   save.money += run.earned; if (record) save.best = metres; store();
-  puff(run.x, groundY(run.z) + 1, run.z, '#8b8d93', 30); crunch(.9);
+  puff(run.x, run.y + 1, run.z, '#8b8d93', 30); crunch(.9);
   ball.visible = false;
   if (testing) return;
   setTimeout(() => {
@@ -364,10 +399,21 @@ function step(dt) {
   if (state === 'play') {
     const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), grip = 13 + level('steer') * 1.8;
     run.vx += (steer * grip - run.vx) * Math.min(1, (4 + level('steer') * .5) * dt);
-    const top = 25 + level('speed') * 2 + clamp(-run.z / 100, 0, 14) + (run.rocket > 0 ? 22 : 0);
+    const top = 28 + level('speed') * 2 + clamp(-run.z / 100, 0, 14) + (run.rocket > 0 ? 22 : 0);
     run.v += (top - run.v) * Math.min(1, (run.rocket > 0 ? 3 : .45 + level('speed') * .05) * dt);
     run.x += run.vx * dt; run.z -= run.v * dt;
-    if (Math.abs(run.x) > HALF) { run.x = Math.sign(run.x) * HALF; run.vx *= -.4; }
+    const over = Math.abs(run.x) - (HALF - .5);
+    if (over > 0) run.vx -= Math.sign(run.x) * over * 26 * dt;
+    if (Math.abs(run.x) > HALF + 3) { run.x = Math.sign(run.x) * (HALF + 3); run.vx *= -.5; }
+    // steeper ground speeds the boulder up, rises slow it down
+    run.v = Math.max(8, run.v + (bumps(run.x, run.z - 1) < bumps(run.x, run.z) ? 5 : -5) * dt);
+    const floor = groundY(run.x, run.z);
+    run.vy -= 32 * dt; run.y += run.vy * dt;
+    if (run.y <= floor) {
+      if (run.y < floor - .05 && run.vy < -SLOPE * run.v - 9) { shake = Math.max(shake, .3); puff(run.x, floor + .3, run.z, '#cfe0b8', 8); }
+      run.vy = clamp((floor - run.lastFloor) / dt, -40, 14); run.y = floor;
+    }
+    run.lastFloor = floor;
     for (const p of ['spike', 'snow', 'rocket']) run[p] = Math.max(0, run[p] - dt);
     // the mountain wears you down, faster the further you get
     if (!run.spike && !run.snow) run.hp -= (1.6 - run.z / 450) * dt;
@@ -375,8 +421,8 @@ function step(dt) {
     const r = radius();
     for (const t of things) {
       if (t.gone) continue;
-      if (t.walk) { t.x = clamp(t.x + t.walk * dt, -HALF, HALF); t.g.position.x = t.x; }
-      if (Math.hypot(t.x - run.x, t.z - run.z) < r * .9 + t.r) { t.gone = true; t.power ? grab(t) : smash(t); }
+      if (t.walk) { t.x = clamp(t.x + t.walk * dt, -HALF, HALF); t.g.position.x = t.x; t.g.position.y = groundY(t.x, t.z) - .12; }
+      if (Math.hypot(t.x - run.x, t.z - run.z) < r * .9 + t.r && run.y - groundY(run.x, run.z) < 3) { t.gone = true; t.power ? grab(t) : smash(t); }
     }
     if (-run.z >= run.village) {
       const bonus = Math.round(run.village / 20 * (1 + level('pay') * .25));
@@ -397,14 +443,15 @@ function step(dt) {
     const p = d.m.position;
     p.x += d.vx * dt; p.y += d.vy * dt; p.z += d.vz * dt;
     d.m.rotation.x += d.sx * dt; d.m.rotation.y += d.sy * dt; d.m.rotation.z += d.sz * dt;
-    if (p.y < groundY(p.z) + .2) { p.y = groundY(p.z) + .2; d.vy = Math.abs(d.vy) * .4; d.vx *= .7; d.vz *= .7; }
+    const floor = groundY(p.x, p.z) + .2;
+    if (p.y < floor) { p.y = floor; d.vy = Math.abs(d.vy) * .4; d.vx *= .7; d.vz *= .7; }
     return true;
   });
 }
 
 function draw(dt) {
-  const r = radius(), y = groundY(run.z);
-  ball.position.set(run.x, y + r, run.z);
+  const r = radius(), y = slopeY(run.z);
+  ball.position.set(run.x, run.y + r, run.z);
   core.scale.setScalar(r);
   core.material = mat(run.snow > 0 ? '#f2f7ff' : run.rocket > 0 ? '#c9682f' : run.spike > 0 ? '#6d4a55' : '#8b8d93');
   spikes.scale.setScalar(r);
@@ -412,20 +459,20 @@ function draw(dt) {
   if (state === 'play') {
     stone.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), -run.v * dt / r);
     stone.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), -run.vx * dt / r);
-    if (run.rocket > 0) puff(run.x, y + r, run.z + r, '#ff9a2e', 1);
-    else if (Math.random() < dt * 14) puff(run.x, y + .2, run.z + r * .5, '#cfe0b8', 1);
+    if (run.rocket > 0) puff(run.x, run.y + r, run.z + r, '#ff9a2e', 1);
+    else if (Math.random() < dt * 14) puff(run.x, run.y + .2, run.z + r * .5, '#cfe0b8', 1);
   }
-  hill.position.set(0, y, run.z);
+  shapeLand(run.z);
   peaks.position.set(0, y, run.z);
   for (const t of tufts) {
     while (t.z > run.z + 15) t.z -= 185;
     while (t.z < run.z - 170) t.z += 185;
-    t.m.position.set(t.x, groundY(t.z) + .02, t.z);
+    t.m.position.set(t.x, groundY(t.x, t.z) + .05, t.z);
   }
   shake *= Math.exp(-6 * dt);
-  camera.position.set(run.x * .6 + rnd(-shake, shake), y + 10 + r * 2 + rnd(-shake, shake), run.z + 12 + r * 2);
-  camera.lookAt(run.x * .8, y - 4, run.z - 15);
-  sun.position.set(run.x - 20, y + 40, run.z + 5); sun.target.position.set(0, y - 6, run.z - 20);
+  camera.position.set(run.x * .6 + rnd(-shake, shake), y + 11 + r * 2 + rnd(-shake, shake), run.z + 12 + r * 2);
+  camera.lookAt(run.x * .8, slopeY(run.z - 15) + 3, run.z - 15);
+  sun.position.set(run.x - 20, y + 40, run.z + 5); sun.target.position.set(0, y - 10, run.z - 20);
   pops = pops.filter(p => {
     p.life -= dt; p.height += dt * 3;
     if (p.life <= 0) { p.el.remove(); return false; }
