@@ -42,8 +42,8 @@ p{margin:6px 0}
   <p id="bank"></p>
   <div id="shop"></div>
   <button id="go">ROLL!</button>
-  <p><button id="testmoo" type="button">Test moo</button> <small id="moostatus"></small></p>
-  <p><small>Steer: arrows or A/D, or hold the left or right side of the screen &middot; M mutes<br>Grab the glowing orbs: red spikes, white snow coat, orange rocket</small></p>
+  <p><button id="music" type="button">Music: on</button> <button id="testmoo" type="button">Test moo</button> <small id="moostatus"></small></p>
+  <p><small>Steer: arrows or A/D, or hold the left or right side of the screen &middot; M mutes, N music<br>Grab the glowing orbs: red spikes, white snow coat, orange rocket</small></p>
 </div></div>
 
 <script type="module">
@@ -311,7 +311,7 @@ function playMoo() {
   const source = AC.createBufferSource(), gain = AC.createGain();
   source.buffer = mooBuffers[Math.random() * mooBuffers.length | 0];
   source.playbackRate.value = rnd(.92, 1.05);
-  gain.gain.value = 1.8;
+  gain.gain.value = .55;
   source.connect(gain).connect(master);
   source.start();
   return source.buffer.duration / source.playbackRate.value;
@@ -320,7 +320,63 @@ let mooUntil = 0;
 // one cow at a time, it's only polite
 function moos() {
   if (muted || testing || !AC || AC.currentTime < mooUntil) return;
-  mooUntil = AC.currentTime + playMoo();
+  mooUntil = AC.currentTime + playMoo() + 3; // an occasional remark, not a chorus
+}
+
+/* ---------- chase music ---------- */
+// "Run from the Rock": an original tune, one row per bar of eight notes (MIDI numbers, 0 is a rest)
+const TEMPO = .1875;
+const LEAD = [
+  [69,72,76,72,69,72,76,81], [79,76,72,76,69,0,69,71], [72,77,81,77,72,77,81,84], [83,79,74,79,71,74,79,83],
+  [81,0,81,79,76,0,76,74], [72,74,76,72,69,0,64,69], [74,77,81,77,74,81,77,74], [76,80,83,80,76,0,80,83],
+  // the yodelling half
+  [84,0,79,84,88,0,84,79], [83,0,79,83,86,0,83,79], [81,76,81,84,81,76,72,76], [80,0,76,80,83,81,80,76],
+  [77,81,84,81,77,81,84,89], [88,84,79,84,76,79,84,88], [86,81,77,81,74,77,81,86], [88,0,88,86,83,80,76,80],
+];
+// bass note and whether the chord is minor, for each bar
+const CHORDS = [[45,1],[45,1],[41,0],[43,0],[45,1],[45,1],[38,1],[40,0], [48,0],[43,0],[45,1],[40,0],[41,0],[48,0],[38,1],[40,0]];
+const hertz = n => 440 * 2 ** ((n - 69) / 12);
+function note(ctx, out, t, midi, dur, type, vol) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = hertz(midi);
+  g.gain.setValueAtTime(.001, t); g.gain.exponentialRampToValueAtTime(vol, t + .008);
+  g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(out); o.start(t); o.stop(t + dur + .02);
+}
+function hiss(ctx, out, buffer, t, freq, dur, vol) {
+  const src = ctx.createBufferSource(), high = ctx.createBiquadFilter(), g = ctx.createGain();
+  src.buffer = buffer; high.type = 'highpass'; high.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  src.connect(high).connect(g).connect(out); src.start(t, Math.random()); src.stop(t + dur + .02);
+}
+// schedule one eighth note of the whole band
+function playStep(ctx, out, buffer, i, t, excited) {
+  const bar = Math.floor(i / 8) % LEAD.length, k = i % 8, [root, minor] = CHORDS[bar], lead = LEAD[bar][k];
+  if (lead) { note(ctx, out, t, lead, TEMPO * .9, 'square', .11); note(ctx, out, t, lead - 12, TEMPO * .7, 'triangle', .1); }
+  if (k % 2 === 0) note(ctx, out, t, root + (k % 4 ? 7 : 0), TEMPO * 1.3, 'triangle', .36);
+  else for (const n of [12, 12 + (minor ? 3 : 4), 19]) note(ctx, out, t, root + n, TEMPO * .5, 'sawtooth', .032);
+  if (k % 4 === 0) { // kick
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(40, t + .12);
+    g.gain.setValueAtTime(.55, t); g.gain.exponentialRampToValueAtTime(.001, t + .14);
+    o.connect(g).connect(out); o.start(t); o.stop(t + .16);
+  }
+  if (k % 4 === 2) hiss(ctx, out, buffer, t, 1500, .11, .22);
+  hiss(ctx, out, buffer, t, 7000, .035, .08);
+  if (excited) hiss(ctx, out, buffer, t + TEMPO / 2, 7000, .03, .06); // power-ups double the hi-hat
+}
+let band = null, musicOn = true, beat = 0, nextBeat = 0;
+function music() {
+  if (!AC) return;
+  if (!band) { band = AC.createGain(); band.gain.value = 0; band.connect(master); }
+  const playing = state === 'play' && musicOn;
+  band.gain.setTargetAtTime(playing ? .5 : 0, AC.currentTime, playing ? .05 : .25);
+  if (!playing) return;
+  if (nextBeat < AC.currentTime) nextBeat = AC.currentTime + .05;
+  while (nextBeat < AC.currentTime + .2) {
+    playStep(AC, band, noise, beat++, nextBeat, run.spike > 0 || run.rocket > 0);
+    nextBeat += TEMPO;
+  }
 }
 
 /* ---------- run state ---------- */
@@ -565,8 +621,10 @@ function shop() {
     return b;
   }));
 }
-function start() { initAudio(); if (AC) loadMoos(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
+function start() { initAudio(); if (AC) loadMoos(); beat = 0; reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
 $('go').onclick = start;
+function toggleMusic() { musicOn = !musicOn; $('music').textContent = 'Music: ' + (musicOn ? 'on' : 'off'); }
+$('music').onclick = toggleMusic;
 $('testmoo').onclick = async () => {
   initAudio();
   if (muted) return mooStatus('Sound is muted. Press M.');
@@ -578,6 +636,7 @@ $('testmoo').onclick = async () => {
 const KEYMAP = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right'};
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+  else if (e.code === 'KeyN') toggleMusic();
   else if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
 });
 addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
@@ -636,7 +695,7 @@ if (params.has('autotest')) {
     step(dt / 2); step(dt / 2);
     if (msgTime > 0 && (msgTime -= dt) <= 0) $('msg').textContent = '';
     if (rumble) rumble.gain.value = state === 'play' ? clamp(run.v / 40, 0, 1) * .5 : 0;
-    draw(dt);
+    music(); draw(dt);
   });
 }
 </script>
