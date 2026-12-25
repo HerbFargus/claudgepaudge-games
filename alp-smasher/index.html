@@ -42,6 +42,7 @@ p{margin:6px 0}
   <p id="bank"></p>
   <div id="shop"></div>
   <button id="go">ROLL!</button>
+  <p><button id="testmoo" type="button">Test moo</button> <small id="moostatus"></small></p>
   <p><small>Steer: arrows or A/D, or hold the left or right side of the screen &middot; M mutes<br>Grab the glowing orbs: red spikes, white snow coat, orange rocket</small></p>
 </div></div>
 
@@ -301,20 +302,48 @@ function poshVoice() {
   return british.find(v => /daniel|arthur|george|ryan|oliver|thomas|uk english male/i.test(v.name)) || british[0];
 }
 speech?.getVoices(); // some browsers only load the list once asked
-function speakMoo() {
-  if (speech.speaking || speech.pending) return; // one cow at a time, it's only polite
-  const u = new SpeechSynthesisUtterance(REMARKS[Math.random() * REMARKS.length | 0]);
+let speechFailed = false, speechPrimed = false, mooTimer = 0;
+const mooStatus = text => { $('moostatus').textContent = text; };
+// iPhones and some other browsers only allow speech that has first been started by a tap
+function primeSpeech() {
+  if (!speech || speechPrimed) return;
+  speechPrimed = true;
+  const u = new SpeechSynthesisUtterance('moo');
+  u.volume = 0;
+  speech.speak(u);
+}
+function noSpeech(why) {
+  speechFailed = true;
+  speech?.cancel();
+  mooStatus(why + ' Using the backup moo.');
+  if (AC && !muted) moo(AC, master);
+}
+function speakMoo(testingIt) {
+  // one cow at a time, it's only polite
+  if (!testingIt && (speech.speaking || speech.pending)) return;
+  if (testingIt) speech.cancel();
+  speech.resume();
+  const u = new SpeechSynthesisUtterance(testingIt ? 'Moo.' : REMARKS[Math.random() * REMARKS.length | 0]);
   u.lang = 'en-GB';
   const voice = poshVoice();
   if (voice) u.voice = voice;
   u.rate = rnd(.7, .85); u.pitch = rnd(.75, .95);
+  // speech can fail without saying so, so give it a moment to start
+  clearTimeout(mooTimer);
+  mooTimer = setTimeout(() => noSpeech('Speech did not start.'), 3000);
+  u.onstart = () => { clearTimeout(mooTimer); mooStatus('Voice: ' + (voice ? voice.name : 'device default (no British voice found)')); };
+  u.onend = () => clearTimeout(mooTimer);
+  u.onerror = e => {
+    clearTimeout(mooTimer);
+    if (e.error !== 'canceled' && e.error !== 'interrupted') noSpeech('Speech error: ' + e.error + '.');
+  };
   speech.speak(u);
 }
 let lastMoo = -1;
 // without speech, a whole herd becomes a staggered chorus of at most three synthesised moos
 function moos() {
   if (muted || testing) return;
-  if (speech && speech.getVoices().length) return speakMoo();
+  if (speech && !speechFailed) return speakMoo();
   if (!AC) return;
   if (AC.currentTime > lastMoo + 1.6) lastMoo = AC.currentTime - .5;
   const next = lastMoo + .5;
@@ -565,8 +594,16 @@ function shop() {
     return b;
   }));
 }
-function start() { initAudio(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
+function start() { initAudio(); primeSpeech(); reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
 $('go').onclick = start;
+$('testmoo').onclick = () => {
+  initAudio();
+  if (muted) return mooStatus('Sound is muted. Press M.');
+  if (!speech) return noSpeech('This browser has no speech.');
+  speechPrimed = true; speechFailed = false;
+  mooStatus('Summoning a cow...');
+  speakMoo(true);
+};
 const KEYMAP = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right'};
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
