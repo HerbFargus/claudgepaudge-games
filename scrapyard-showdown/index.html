@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Scrapyard Showdown</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#f2a65a;font:14px Verdana,sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+canvas{display:block;touch-action:none}
+.hud{position:fixed;pointer-events:none;text-shadow:0 2px 0 #000,0 0 6px #000}
+#top{top:10px;left:0;right:0;text-align:center;font:26px Impact,"Arial Black",sans-serif;letter-spacing:1px}
+#msg{top:22%;left:0;right:0;text-align:center;font:clamp(34px,8vw,72px) Impact,"Arial Black",sans-serif;color:#ffd23f}
+#status{left:12px;bottom:12px;width:190px}
+#bar{height:16px;border:2px solid #000;background:#0008;border-radius:4px;overflow:hidden}
+#fill{height:100%;width:100%}
+#rivals{right:12px;top:10px;text-align:right;font-size:12px;line-height:1.6}
+#panel{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0006}
+#panel div{max-width:440px;margin:16px;padding:18px 24px;text-align:center;background:#2b1a10;border:4px solid #ffb300;border-radius:12px}
+h1{margin:0 0 8px;font:40px Impact,"Arial Black",sans-serif;color:#ffd23f}
+button{font:22px Impact,"Arial Black",sans-serif;padding:8px 30px;border:3px solid #000;border-radius:24px;color:#fff;background:linear-gradient(#8ee33c,#2e8b00);cursor:pointer}
+a{color:#9fe8ff}
+#back{position:fixed;left:10px;top:10px}
+#touch{position:fixed;inset:auto 0 70px 0;display:none;justify-content:space-between;padding:0 10px}
+#touch span{display:inline-block;width:64px;height:64px;line-height:64px;margin:3px;text-align:center;font-size:26px;border-radius:50%;background:#0007;border:2px solid #fff8;touch-action:none}
+@media (pointer:coarse){#touch{display:flex}}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<a id="back" href="../index.html">&larr; All games</a>
+<div id="top" class="hud"></div>
+<div id="rivals" class="hud"></div>
+<div id="msg" class="hud"></div>
+<div id="status" class="hud"><div id="parts"></div><div id="bar"><div id="fill"></div></div></div>
+<div id="touch"><p><span data-k="left">&#9664;</span><span data-k="right">&#9654;</span></p><p><span data-k="down">&#9660;</span><span data-k="up">&#9650;</span></p></div>
+<div id="panel"><div>
+  <h1 id="title">SCRAPYARD SHOWDOWN</h1>
+  <p id="text">Eight cars. One survivor. Ram them until they stop moving.<br>Your engine is in the front, so hitting with your <b>rear</b> keeps you alive longer.</p>
+  <p><button id="go">START ENGINES</button></p>
+  <p><small>W A S D or arrows drive &middot; Space handbrake &middot; C camera &middot; M sound &middot; R restart</small></p>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const params = new URLSearchParams(location.search);
+const R = 44, TAU = Math.PI * 2;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const $ = id => document.getElementById(id);
+
+/* ---------- scene ---------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#f2a65a');
+scene.fog = new THREE.Fog('#f2a65a', 90, 220);
+const camera = new THREE.PerspectiveCamera(62, 1, .5, 400);
+const resize = () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+addEventListener('resize', resize); resize();
+scene.add(new THREE.HemisphereLight('#fff1d0', '#6b4428', 1.6));
+const sun = new THREE.DirectionalLight('#fff4e0', 1.8);
+sun.position.set(30, 60, 20); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left:-50, right:50, top:50, bottom:-50, far:150});
+scene.add(sun);
+
+const mats = new Map();
+const mat = color => mats.get(color) || mats.set(color, new THREE.MeshLambertMaterial({color, flatShading:true})).get(color);
+function mesh(geo, color, x = 0, y = 0, z = 0, parent = scene) {
+  const m = new THREE.Mesh(geo, mat(color));
+  m.position.set(x, y, z); m.castShadow = true; parent.add(m); return m;
+}
+const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
+/* ---------- arena ---------- */
+const ground = mesh(new THREE.CircleGeometry(R + 1, 40), '#a0673c');
+ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.castShadow = false;
+const outer = mesh(new THREE.CircleGeometry(200, 40), '#7d8c45', 0, -.05);
+outer.rotation.x = -Math.PI / 2; outer.castShadow = false;
+for (let i = 0; i < 90; i++) {
+  const patch = mesh(new THREE.CircleGeometry(rnd(1, 4), 6), i % 2 ? '#8f5a33' : '#ae7546');
+  const a = rnd(0, TAU), d = Math.sqrt(Math.random()) * (R - 5);
+  patch.position.set(Math.cos(a) * d, .01 + i * .0002, Math.sin(a) * d); patch.rotation.x = -Math.PI / 2; patch.castShadow = false;
+}
+const tyre = new THREE.TorusGeometry(.95, .45, 5, 8);
+for (let i = 0; i < 148; i++) {
+  const a = i / 148 * TAU;
+  for (let k = 0; k < 2; k++) {
+    const t = mesh(tyre, (i + k) % 6 ? '#26262b' : '#e8e2d0', Math.cos(a) * (R + 1.2), .45 + k * .85, Math.sin(a) * (R + 1.2));
+    t.rotation.x = Math.PI / 2;
+  }
+}
+const crowd = ['#ff5a5a', '#ffd23f', '#36c5ff', '#7ee05a', '#ff8ad0', '#ffffff'];
+const person = box(.8, 1.1, .8);
+for (let tier = 0; tier < 4; tier++) for (let i = 0; i < 48; i++) {
+  const a = i / 48 * TAU, d = R + 7 + tier * 3;
+  const stand = mesh(box(d * TAU / 48 + .3, 1 + tier * 1.4, 3), '#8a8f99', Math.cos(a) * d, (1 + tier * 1.4) / 2, Math.sin(a) * d);
+  stand.rotation.y = -a + Math.PI / 2; stand.castShadow = false;
+  for (let p = 0; p < 3; p++) {
+    const b = a + (p - 1) * .033 + rnd(-.01, .01);
+    mesh(person, crowd[Math.random() * crowd.length | 0], Math.cos(b) * d, 1.5 + tier * 1.4, Math.sin(b) * d).castShadow = false;
+  }
+}
+
+/* ---------- sound ---------- */
+let AC = null, master, noiseBuf, engine, engineGain, muted = false;
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = muted ? 0 : .5; master.connect(AC.destination);
+    noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    engine = AC.createOscillator(); engine.type = 'sawtooth'; engine.frequency.value = 45;
+    const low = AC.createBiquadFilter(); low.type = 'lowpass'; low.frequency.value = 260;
+    engineGain = AC.createGain(); engineGain.gain.value = 0;
+    engine.connect(low).connect(engineGain).connect(master); engine.start();
+  } catch { AC = null; }
+}
+function crashSound(power, x, z) {
+  if (!AC) return;
+  const vol = clamp(power / 18, .1, 1) / (1 + Math.hypot(x - camera.position.x, z - camera.position.z) / 30);
+  const t = AC.currentTime, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noiseBuf; f.type = 'lowpass';
+  f.frequency.setValueAtTime(3500, t); f.frequency.exponentialRampToValueAtTime(200, t + .35);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + .4);
+  s.connect(f).connect(g).connect(master); s.start(t, Math.random() * .5); s.stop(t + .45);
+}
+
+/* ---------- particles and debris ---------- */
+const puffGeo = new THREE.IcosahedronGeometry(.5, 0);
+const puffs = Array.from({length:260}, () => {
+  const m = new THREE.Mesh(puffGeo, new THREE.MeshBasicMaterial({transparent:true}));
+  m.visible = false; scene.add(m); return {m, life:0};
+});
+let puffAt = 0, debris = [];
+function puff(x, y, z, color, size, life, vy = 1.5, spread = 1, gravity = 0) {
+  const p = puffs[puffAt = (puffAt + 1) % puffs.length];
+  p.m.position.set(x, y, z); p.m.material.color.set(color); p.m.scale.setScalar(size); p.m.visible = true;
+  Object.assign(p, {life, max:life, vx:rnd(-spread, spread), vy, vz:rnd(-spread, spread), gravity});
+}
+function detach(car, name, vx, vz) {
+  const part = car.parts[name];
+  if (!part) return;
+  delete car.parts[name];
+  scene.attach(part);
+  const out = part.position.clone().sub(car.group.position).setY(0).normalize();
+  debris.push({m:part, vx:car.vx * .5 + vx + out.x * rnd(3, 8), vy:rnd(4, 10), vz:car.vz * .5 + vz + out.z * rnd(3, 8),
+    sx:rnd(-8, 8), sy:rnd(-8, 8), sz:rnd(-8, 8), rest:name.startsWith('wheel') ? .45 : .14});
+  if (name.startsWith('wheel')) car.lostWheels++;
+  if (car.isPlayer) flash(name.startsWith('wheel') ? 'LOST A WHEEL!' : '', 1.2);
+  if (debris.length > 140) scene.remove(debris.shift().m);
+}
+
+/* ---------- cars ---------- */
+const PAINT = ['#e33b2e', '#2f7de1', '#f4c020', '#3fae49', '#8d4bd1', '#f07a1a', '#19b8b0', '#e9e9e9'];
+const NAMES = ['You', 'Rusty', 'Big Tina', 'Dr. Dent', 'Gravel Gus', 'Widowmaker', 'Lugnut', 'Mabel'];
+const wheelGeo = new THREE.CylinderGeometry(.55, .55, .45, 9).rotateZ(Math.PI / 2);
+const hubGeo = new THREE.CylinderGeometry(.22, .22, .48, 6).rotateZ(Math.PI / 2);
+
+function buildCar(color) {
+  const group = new THREE.Group(), body = new THREE.Group();
+  group.add(body); scene.add(group);
+  const paint = [];
+  const painted = (geo, x, y, z, parent = body) => { const m = mesh(geo, color, x, y, z, parent); paint.push(m); return m; };
+  painted(box(2, .55, 4.2), 0, .85, 0);
+  const cabin = box(1.85, .75, 1.9), p = cabin.attributes.position;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) > 0) p.setXYZ(i, p.getX(i) * .85, p.getY(i), p.getZ(i) * .62);
+  cabin.computeVertexNormals();
+  mesh(cabin, '#27313f', 0, 1.5, -.35, body);
+  mesh(box(.9, .3, .9), '#55565c', 0, 1.08, 1.35, body); // engine, seen once the hood is gone
+  const parts = {
+    hood: painted(box(1.85, .14, 1.4), 0, 1.22, 1.35),
+    trunk: painted(box(1.85, .14, .95), 0, 1.2, -1.65),
+    roof: painted(box(1.45, .12, 1.15), 0, 1.93, -.35),
+    bumperF: mesh(box(2.3, .34, .34), '#c9ccd3', 0, .72, 2.28, body),
+    bumperR: mesh(box(2.3, .34, .34), '#c9ccd3', 0, .72, -2.28, body),
+    doorL: painted(box(.16, .68, 1.45), 1.08, .96, -.2),
+    doorR: painted(box(.16, .68, 1.45), -1.08, .96, -.2),
+    lightL: mesh(box(.38, .2, .12), '#fff6b0', .65, .98, 2.14, body),
+    lightR: mesh(box(.38, .2, .12), '#fff6b0', -.65, .98, 2.14, body),
+    spoiler: painted(box(2.1, .12, .42), 0, 1.42, -2.02),
+  };
+  for (const [name, x, z] of [['FL', 1.12, 1.45], ['FR', -1.12, 1.45], ['RL', 1.12, -1.45], ['RR', -1.12, -1.45]]) {
+    parts['fender' + name] = painted(box(.34, .26, 1.3), x, 1.17, z);
+    const wheel = parts['wheel' + name] = mesh(wheelGeo, '#1b1b1f', x * 1.04, .55, z, body);
+    mesh(hubGeo, '#c9ccd3', 0, 0, 0, wheel);
+  }
+  return {group, body, parts, paint};
+}
+
+// zone damage at which each part tears off
+const BREAKS = {
+  front:[[5, 'bumperF'], [10, 'lightL'], [12, 'lightR'], [18, 'hood'], [26, 'fenderFL'], [30, 'fenderFR'], [39, 'wheelFR']],
+  rear:[[6, 'bumperR'], [11, 'spoiler'], [18, 'trunk'], [29, 'fenderRL'], [35, 'fenderRR'], [44, 'wheelRL']],
+  left:[[8, 'doorL'], [15, 'fenderFL'], [21, 'fenderRL'], [32, 'wheelFL'], [44, 'wheelRL']],
+  right:[[8, 'doorR'], [15, 'fenderFR'], [21, 'fenderRR'], [32, 'wheelRR'], [44, 'wheelFR']],
+};
+
+let cars = [], me, state = 'menu', clock = 0, msgTime = 0, camMode = 0;
+const keys = {};
+
+function flash(text, secs = 2) { if (text) { $('msg').textContent = text; msgTime = secs; } }
+
+function reset() {
+  for (const c of cars) scene.remove(c.group);
+  for (const d of debris) scene.remove(d.m);
+  debris = [];
+  for (const p of puffs) { p.life = 0; p.m.visible = false; }
+  cars = PAINT.map((color, i) => {
+    const a = i / PAINT.length * TAU, built = buildCar(color);
+    const c = {...built, name:NAMES[i], color, isPlayer:i === 0, x:Math.sin(a) * 30, z:Math.cos(a) * 30, h:a + Math.PI,
+      vx:0, vz:0, w:0, hp:100, zones:{front:0, rear:0, left:0, right:0}, lostWheels:0, idle:0, cool:new Map(),
+      ai:{target:null, think:0, reverse:0, stuck:0, ram:Math.random() < .5 ? 1 : -1}, throttle:0, steer:0, hand:false};
+    place(c); return c;
+  });
+  me = cars[0]; clock = 0; $('msg').textContent = '';
+}
+function place(c) { c.group.position.set(c.x, 0, c.z); c.group.rotation.y = c.h; }
+
+function damage(c, zone, amount) {
+  if (c.hp <= 0) amount *= .5;
+  c.zones[zone] += amount;
+  for (const [at, name] of BREAKS[zone]) if (c.zones[zone] >= at) detach(c, name, 0, 0);
+  // dent: nudge the painted panels on the side that was hit
+  const dent = Math.min(.12, amount * .006);
+  for (const m of c.paint) if (m.parent === c.body) {
+    m.rotation.x += rnd(-dent, dent) * .5; m.rotation.z += rnd(-dent, dent) * .5; m.rotation.y += rnd(-dent, dent) * .3;
+  }
+  // the last car running can't be wrecked, so there is always a winner
+  if (c.hp <= 0 || cars.every(o => o === c || o.hp <= 0)) return;
+  c.hp -= amount;
+  if (c.hp < 30) detach(c, 'roof', 0, 0);
+  if (c.hp <= 0) wreck(c);
+}
+function wreck(c) {
+  c.hp = 0;
+  for (const m of c.paint) m.material = mat('#3a3330');
+  detach(c, 'hood', 0, 0);
+  for (let i = 0; i < 25; i++) puff(c.x, 1.3, c.z, i % 2 ? '#ff7a1a' : '#ffd23f', rnd(.6, 1.6), rnd(.3, .9), rnd(2, 8), 6);
+  crashSound(30, c.x, c.z);
+  const alive = cars.filter(o => o.hp > 0);
+  if (state === 'over' && alive.length === 1) flash(alive[0].name + ' wins the derby!', 99);
+  if (state !== 'play') return;
+  if (c === me) end(false, alive.length + 1);
+  else if (alive.length === 1 && alive[0] === me) end(true, 1);
+  else flash(c.name + ' is wrecked!', 1.8);
+}
+function end(won, place) {
+  state = 'over'; flash(won ? 'LAST CAR STANDING!' : 'WRECKED!', 99);
+  $('title').textContent = won ? 'YOU WIN!' : 'YOU FINISHED #' + place;
+  $('text').textContent = won ? `You outlasted seven rivals in ${Math.round(clock)} seconds.` : 'Your car is scrap. The others are still going.';
+  $('go').textContent = 'PLAY AGAIN';
+  setTimeout(() => { if (state === 'over') $('panel').hidden = false; }, 2200);
+}
+
+/* ---------- AI ---------- */
+function think(c, dt) {
+  const ai = c.ai, speed = Math.hypot(c.vx, c.vz);
+  ai.think -= dt;
+  if (!ai.target || ai.target.hp <= 0 || ai.think <= 0) {
+    ai.think = rnd(2.5, 6);
+    const alive = cars.filter(o => o !== c && o.hp > 0);
+    alive.sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z));
+    ai.target = alive[Math.random() < .65 ? 0 : Math.random() * alive.length | 0];
+    // hurt engines go in backwards
+    ai.ram = c.zones.front > 30 && Math.random() < .7 ? -1 : 1;
+  }
+  const t = ai.target;
+  if (!t) { c.throttle = 0; return; }
+  const dist = Math.hypot(t.x - c.x, t.z - c.z), lead = Math.min(1, dist / 30);
+  let tx = t.x + t.vx * lead, tz = t.z + t.vz * lead;
+  if (Math.hypot(c.x, c.z) > R - 8) { tx *= .3; tz *= .3; }
+  const want = Math.atan2(tx - c.x, tz - c.z) + (ai.ram < 0 ? Math.PI : 0);
+  const off = Math.atan2(Math.sin(want - c.h), Math.cos(want - c.h));
+  c.throttle = ai.ram;
+  c.steer = clamp(-off * 2, -1, 1) * ai.ram;
+  c.hand = false;
+  ai.stuck = speed < 2 ? ai.stuck + dt : 0;
+  if (ai.stuck > 1) { ai.reverse = rnd(.7, 1.3); ai.stuck = 0; }
+  if (ai.reverse > 0) { ai.reverse -= dt; c.throttle = -ai.ram; c.steer = 1; }
+}
+
+/* ---------- physics ---------- */
+const CIRCLES = [1.35, 0, -1.35], CR = 1.18, INERTIA = 2.6;
+function drive(c, dt) {
+  const alive = c.hp > 0, fx = Math.sin(c.h), fz = Math.cos(c.h);
+  let vf = c.vx * fx + c.vz * fz, vs = c.vx * fz - c.vz * fx;
+  const health = alive ? .55 + .45 * c.hp / 100 : 0, wheels = 1 - c.lostWheels * .14;
+  const throttle = alive ? c.throttle : 0, steer = alive ? c.steer : 0;
+  const top = (throttle < 0 ? 16 : 25) * health * wheels;
+  if (throttle > 0 && vf < top) vf += (vf < 0 ? 34 : 19) * health * dt;
+  else if (throttle < 0 && vf > -top) vf -= (vf > 0 ? 34 : 15) * health * dt;
+  vf *= Math.exp(-(alive ? .35 : 2.2) * dt);
+  const grip = c.hand ? 1.4 : (alive ? 6.5 * wheels : 3);
+  vs *= Math.exp(-grip * dt);
+  const pull = c.lostWheels && alive ? Math.sin(clock * 9) * .12 * c.lostWheels : 0;
+  const turn = -(steer + pull) * (c.hand ? 3.4 : 2.5) * clamp(vf / 9, -1, 1);
+  c.w += (turn - c.w) * Math.min(1, (alive ? 5 * wheels : 1.5) * dt);
+  c.vx = fx * vf + fz * vs; c.vz = fz * vf - fx * vs;
+  c.x += c.vx * dt; c.z += c.vz * dt; c.h += c.w * dt;
+  if (c.hand && Math.abs(vs) > 4) puff(c.x - fx * 2, .3, c.z - fz * 2, '#c99a6b', .7, .7, 1);
+}
+// which side of car c the world point lies on
+function zoneOf(c, x, z) {
+  const dx = x - c.x, dz = z - c.z, lz = dx * Math.sin(c.h) + dz * Math.cos(c.h), lx = dx * Math.cos(c.h) - dz * Math.sin(c.h);
+  return lz > 1.45 ? 'front' : lz < -1.45 ? 'rear' : lx > 0 ? 'left' : 'right';
+}
+const ZONE_HURT = {front:.9, rear:.55, left:1.25, right:1.25};
+function collide(a, b) {
+  if (Math.hypot(a.x - b.x, a.z - b.z) > 2 * (1.35 + CR)) return;
+  let best = null;
+  for (const i of CIRCLES) for (const j of CIRCLES) {
+    const ax = a.x + Math.sin(a.h) * i, az = a.z + Math.cos(a.h) * i, bx = b.x + Math.sin(b.h) * j, bz = b.z + Math.cos(b.h) * j;
+    const d = Math.hypot(ax - bx, az - bz), over = 2 * CR - d;
+    if (over > 0 && (!best || over > best.over)) best = {over, nx:(ax - bx) / (d || 1), nz:(az - bz) / (d || 1), x:(ax + bx) / 2, z:(az + bz) / 2};
+  }
+  if (!best) return;
+  const {over, nx, nz, x, z} = best;
+  a.x += nx * over / 2; a.z += nz * over / 2; b.x -= nx * over / 2; b.z -= nz * over / 2;
+  const rax = x - a.x, raz = z - a.z, rbx = x - b.x, rbz = z - b.z;
+  const avx = a.vx + a.w * raz, avz = a.vz - a.w * rax, bvx = b.vx + b.w * rbz, bvz = b.vz - b.w * rbx;
+  const vn = (avx - bvx) * nx + (avz - bvz) * nz;
+  if (vn >= 0) return;
+  const ta = raz * nx - rax * nz, tb = rbz * nx - rbx * nz;
+  const j = -1.35 * vn / (2 + ta * ta / INERTIA + tb * tb / INERTIA);
+  a.vx += j * nx; a.vz += j * nz; a.w += ta * j / INERTIA * .7;
+  b.vx -= j * nx; b.vz -= j * nz; b.w -= tb * j / INERTIA * .7;
+  const impact = -vn;
+  if (impact < 4 || (a.cool.get(b) || 0) > clock) return;
+  a.cool.set(b, clock + .35);
+  // whoever was driving into the other one takes less of it
+  const push = Math.max(0, -(avx * nx + avz * nz)), other = Math.max(0, bvx * nx + bvz * nz), sum = push + other || 1;
+  const base = (impact - 3) * .6;
+  const hurt = (c, share) => {
+    const zone = zoneOf(c, x, z);
+    damage(c, zone, base * (.35 + 1.3 * share) * ZONE_HURT[zone] * (c.isPlayer ? .9 : 1));
+  };
+  a.idle = b.idle = 0;
+  if (Math.random() < .5) { hurt(a, other / sum); hurt(b, push / sum); }
+  else { hurt(b, push / sum); hurt(a, other / sum); }
+  crashSound(impact, x, z);
+  for (let n = 0; n < impact; n++) puff(x, 1, z, n % 3 ? '#ffd23f' : '#c99a6b', rnd(.15, .4), rnd(.2, .6), rnd(2, 8), 8, 18);
+  if (a === me || b === me) shake = Math.min(1.2, impact / 16);
+}
+function walls(c) {
+  const fx = Math.sin(c.h), fz = Math.cos(c.h);
+  for (const i of CIRCLES) {
+    const px = c.x + fx * i, pz = c.z + fz * i, d = Math.hypot(px, pz), over = d + CR - R;
+    if (over <= 0) continue;
+    const nx = px / d, nz = pz / d, out = c.vx * nx + c.vz * nz;
+    c.x -= nx * over; c.z -= nz * over;
+    if (out > 0) {
+      c.vx -= 1.4 * out * nx; c.vz -= 1.4 * out * nz;
+      c.w += (fz * i * -nx - fx * i * -nz) * out * .04;
+      if (out > 9) { damage(c, zoneOf(c, px + nx, pz + nz), (out - 9) * .5); crashSound(out, px, pz); }
+    }
+  }
+}
+
+function step(dt) {
+  clock += dt;
+  if (state === 'play' && !auto && me.hp > 0) {
+    me.throttle = (keys.up ? 1 : 0) - (keys.down ? 1 : 0);
+    me.steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    me.hand = !!keys.hand;
+  }
+  for (const c of cars) {
+    if (c.hp > 0 && (!c.isPlayer || auto || state !== 'play')) think(c, dt);
+    drive(c, dt);
+  }
+  for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) collide(cars[i], cars[j]);
+  for (const c of cars) {
+    walls(c); place(c);
+    if (c.hp <= 0) { if (Math.random() < dt * 5) puff(c.x, 1.5, c.z, '#2a2626', rnd(.7, 1.4), 2, 3, .6); continue; }
+    // derby rule: no hiding
+    c.idle += dt;
+    if (c.idle > 12) damage(c, 'front', dt * 4);
+    if (c === me && c.idle > 9 && msgTime <= 0) flash('HIT SOMEONE!', .8);
+    const fx = Math.sin(c.h), fz = Math.cos(c.h);
+    if (c.hp < 45 && Math.random() < dt * (60 - c.hp) / 3) puff(c.x + fx * 1.4, 1.4, c.z + fz * 1.4, c.hp < 20 ? '#3c3838' : '#d8d4d0', .7, 1.4, 2.5, .5);
+    if (c.hp < 18 && Math.random() < dt * 14) puff(c.x + fx * 1.4, 1.35, c.z + fz * 1.4, Math.random() < .5 ? '#ff7a1a' : '#ffd23f', .55, .4, 2.5, .3);
+    if (Math.hypot(c.vx, c.vz) > 12 && Math.random() < dt * 8) puff(c.x - fx * 2.2, .3, c.z - fz * 2.2, '#c99a6b', .6, .8, .8);
+    for (const name in c.parts) if (name.startsWith('wheel')) c.parts[name].rotation.x += (c.vx * fx + c.vz * fz) / .55 * dt;
+    c.body.rotation.z = clamp((c.vx * fz - c.vz * fx) * .012 + c.w * .02, -.12, .12)
+      + (c.parts.wheelFL && c.parts.wheelRL ? 0 : -.07) + (c.parts.wheelFR && c.parts.wheelRR ? 0 : .07);
+  }
+  for (const d of debris) {
+    d.vy -= 25 * dt;
+    d.m.position.x += d.vx * dt; d.m.position.y += d.vy * dt; d.m.position.z += d.vz * dt;
+    d.m.rotation.x += d.sx * dt; d.m.rotation.y += d.sy * dt; d.m.rotation.z += d.sz * dt;
+    if (d.m.position.y < d.rest) {
+      d.m.position.y = d.rest; d.vy = Math.abs(d.vy) > 2 ? -d.vy * .35 : 0;
+      const k = Math.exp(-6 * dt);
+      d.vx *= k; d.vz *= k; d.sx *= k; d.sy *= k; d.sz *= k;
+    }
+    const far = Math.hypot(d.m.position.x, d.m.position.z);
+    if (far > R) { d.m.position.x *= R / far; d.m.position.z *= R / far; d.vx *= -.4; d.vz *= -.4; }
+  }
+  for (const p of puffs) {
+    if (p.life <= 0) continue;
+    p.life -= dt; p.vy -= p.gravity * dt;
+    p.m.position.x += p.vx * dt; p.m.position.y = Math.max(.1, p.m.position.y + p.vy * dt); p.m.position.z += p.vz * dt;
+    p.m.material.opacity = clamp(p.life / p.max * 1.4, 0, .9); p.m.visible = p.life > 0;
+  }
+}
+
+/* ---------- camera and HUD ---------- */
+let shake = 0;
+const look = new THREE.Vector3();
+function moveCamera(dt) {
+  const c = me.hp > 0 ? me : (cars.find(o => o.hp > 0) || me);
+  const want = new THREE.Vector3(), at = new THREE.Vector3(c.x, 1, c.z);
+  if (state === 'menu') { want.set(Math.sin(clock * .15) * 52, 26, Math.cos(clock * .15) * 52); at.set(0, 0, 0); }
+  else if (camMode === 1) want.set(c.x * .5, 58, c.z * .5 + 26);
+  else want.set(c.x - Math.sin(c.h) * 12, 7, c.z - Math.cos(c.h) * 12);
+  const k = 1 - Math.exp(-4 * dt);
+  camera.position.lerp(want, k); look.lerp(at, 1 - Math.exp(-10 * dt));
+  shake *= Math.exp(-6 * dt);
+  camera.position.x += rnd(-shake, shake); camera.position.y += rnd(-shake, shake);
+  camera.lookAt(look);
+}
+const colorFor = hp => hp > 55 ? '#4ade80' : hp > 25 ? '#ffd23f' : '#ff3b4e';
+function hud() {
+  const playing = state !== 'menu';
+  $('status').hidden = $('rivals').hidden = !playing;
+  $('top').textContent = playing ? `${cars.filter(c => c.hp > 0).length} CARS LEFT` : '';
+  $('fill').style.width = me.hp + '%'; $('fill').style.background = colorFor(me.hp);
+  $('parts').textContent = me.lostWheels ? `Wheels left: ${4 - me.lostWheels}` : 'Damage';
+  $('rivals').innerHTML = cars.slice(1).map(c => `<div style="color:${c.hp > 0 ? colorFor(c.hp) : '#888'}">${c.name} ${c.hp > 0 ? Math.ceil(c.hp) : '&#10006;'}</div>`).join('');
+}
+
+/* ---------- input ---------- */
+const KEYMAP = {KeyW:'up', ArrowUp:'up', KeyS:'down', ArrowDown:'down', KeyA:'left', ArrowLeft:'left', KeyD:'right', ArrowRight:'right', Space:'hand'};
+function start() { initAudio(); reset(); state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.5); }
+addEventListener('keydown', e => {
+  if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
+  else if (e.code === 'KeyC') camMode = 1 - camMode;
+  else if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
+  else if (e.code === 'KeyR' && state !== 'menu') start();
+});
+addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+for (const b of document.querySelectorAll('#touch span')) {
+  const set = v => e => { e.preventDefault(); keys[b.dataset.k] = v; };
+  b.addEventListener('pointerdown', set(true));
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, set(false));
+}
+$('go').addEventListener('click', start);
+
+/* ---------- loop ---------- */
+// ?autopilot: the AI drives your car. ?autotest: run 20 matches with no drawing and put the result in the title.
+const auto = params.has('autopilot') || params.has('autotest') || params.has('shot');
+reset();
+if (params.has('autotest')) {
+  const results = [];
+  for (let n = 0; n < Number(params.get('autotest') || 20); n++) {
+    reset(); state = 'test';
+    while (clock < 600 && cars.filter(c => c.hp > 0).length > 1) step(1 / 60);
+    const left = cars.filter(c => c.hp > 0);
+    results.push({s:Math.round(clock), left:left.length, winner:left[0]?.name || 'nobody',
+      finite:cars.every(c => Number.isFinite(c.x + c.z + c.h)), lost:debris.length});
+  }
+  document.title = 'AUTOTEST ' + JSON.stringify(results);
+} else {
+  if (params.has('shot')) {
+    state = 'play'; $('panel').hidden = true;
+    for (let i = 0; i < 60 * Number(params.get('shot')); i++) step(1 / 60);
+    const c = cars.find(o => o.hp > 0);
+    camera.position.set(c.x - 11, 9, c.z - 11); look.set(c.x, 1, c.z); camera.lookAt(look);
+    $('msg').textContent = ''; $('back').hidden = true; hud(); renderer.setAnimationLoop(() => renderer.render(scene, camera));
+  } else {
+    if (auto) start();
+    camera.position.set(0, 26, 52);
+    let last = performance.now();
+    renderer.setAnimationLoop(now => {
+      const dt = clamp((now - last) / 1000, 0, .05); last = now;
+      step(dt / 2); step(dt / 2);
+      if (msgTime > 0 && (msgTime -= dt) <= 0) $('msg').textContent = '';
+      if (engine) {
+        const on = state === 'play' && me.hp > 0;
+        engine.frequency.value = 45 + Math.hypot(me.vx, me.vz) * 4 + (me.throttle ? 12 : 0);
+        engineGain.gain.value = on ? .12 : 0;
+      }
+      moveCamera(dt); hud(); renderer.render(scene, camera);
+    });
+  }
+}
+window.derby = {get cars() { return cars; }, keys, step, start};
+</script>
+</body>
+</html>
