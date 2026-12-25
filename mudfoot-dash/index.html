@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Mudfoot Dash</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd0e8;font:14px Verdana,sans-serif;color:#fff;user-select:none;-webkit-user-select:none}
+canvas{display:block;touch-action:none}
+#score{position:fixed;top:8px;left:0;right:0;text-align:center;font:52px Impact,"Arial Black",sans-serif;text-shadow:3px 4px 0 #4a2a12;pointer-events:none}
+#best{position:fixed;top:12px;right:12px;font-weight:bold;text-shadow:1px 2px 0 #000;pointer-events:none}
+#back{position:fixed;left:10px;top:12px;color:#fff;text-shadow:1px 2px 0 #000}
+#panel{position:fixed;left:0;right:0;bottom:4%;display:flex;justify-content:center}
+#panel>div{margin:0 10px;max-width:460px;padding:12px 16px;text-align:center;background:#4a2a12e8;border:4px solid #ffd23f;border-radius:14px}
+h1{margin:0 0 4px;font:36px Impact,"Arial Black",sans-serif;color:#ffd23f}
+p{margin:6px 0}
+#animals{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0}
+#animals button{width:66px;padding:6px 0;font:bold 12px Verdana,sans-serif;color:#fff;background:#7a4a24;border:3px solid #2b1608;border-radius:10px;cursor:pointer}
+#animals button[aria-pressed=true]{background:#2e8b00;border-color:#fff}
+#animals i{display:block;width:26px;height:22px;margin:0 auto 4px;border:2px solid #000;border-radius:4px}
+#go{font:22px Impact,"Arial Black",sans-serif;padding:8px 34px;border:3px solid #000;border-radius:24px;color:#fff;background:linear-gradient(#8ee33c,#2e8b00);cursor:pointer}
+[hidden]{display:none!important}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<a id="back" href="../index.html">&larr; All games</a>
+<div id="score"></div>
+<div id="best"></div>
+<div id="panel"><div>
+  <h1 id="title">MUDFOOT DASH</h1>
+  <p id="text">The hill is sliding. Get moving!</p>
+  <div id="animals"></div>
+  <button id="go">GO!</button>
+  <p><small>Tap to hop forward &middot; swipe to step sideways or back<br>Keys: arrows or WASD, Space, M mutes</small></p>
+</div></div>
+
+<script type="module">
+import * as THREE from 'three';
+
+const params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const EDGE = 4, HOP = .14;
+const load = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+/* ---------- scene ---------- */
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.shadowMap.enabled = true;
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#8fd0e8');
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 100);
+function resize() {
+  renderer.setSize(innerWidth, innerHeight);
+  const aspect = innerWidth / innerHeight, h = Math.max(13, 11.5 / aspect);
+  Object.assign(camera, {left:-h * aspect / 2, right:h * aspect / 2, top:h / 2, bottom:-h / 2});
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+scene.add(new THREE.HemisphereLight('#ffffff', '#7a6a50', 1.7));
+const sun = new THREE.DirectionalLight('#fff2d8', 1.6);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, {left:-16, right:16, top:16, bottom:-16, far:60});
+scene.add(sun, sun.target);
+
+const cube = new THREE.BoxGeometry(1, 1, 1), mats = new Map();
+const mat = c => mats.get(c) || mats.set(c, new THREE.MeshLambertMaterial({color:c})).get(c);
+function box(parent, color, w, h, d, x, y, z) {
+  const m = new THREE.Mesh(cube, mat(color));
+  m.scale.set(w, h, d); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; parent.add(m); return m;
+}
+
+/* ---------- animals ---------- */
+const ANIMALS = [
+  {name:'Pig', body:'#f59ab0', head:'#f8aec0', trim:'#d96a86', feet:'#b4506a', ears:'up', snout:[.34, .22], pitch:260},
+  {name:'Duck', body:'#ffd83d', head:'#ffe36b', trim:'#f08a1d', feet:'#f08a1d', ears:'none', snout:[.4, .12], pitch:620},
+  {name:'Frog', body:'#54b948', head:'#6ccf5c', trim:'#2f7f2a', feet:'#2f7f2a', ears:'eyes', snout:[.44, .06], pitch:420},
+  {name:'Sheep', body:'#f4f1e8', head:'#3b3433', trim:'#f4f1e8', feet:'#3b3433', ears:'side', snout:[.2, .1], pitch:340},
+  {name:'Goat', body:'#c9b59a', head:'#d8c7ae', trim:'#6e5a41', feet:'#54422e', ears:'horns', snout:[.26, .2], pitch:480},
+  {name:'Cow', body:'#f4f4f4', head:'#f4f4f4', trim:'#2b2b2b', feet:'#2b2b2b', ears:'horns', snout:[.42, .2], pitch:180, spots:true},
+];
+// animals face -z, which is forward
+function buildAnimal(a) {
+  const g = new THREE.Group();
+  for (const x of [-.2, .2]) for (const z of [-.18, .22]) box(g, a.feet, .14, .18, .14, x, .09, z);
+  box(g, a.body, .62, .42, .66, 0, .39, .04);
+  box(g, a.head, .46, .4, .38, 0, .72, -.26);
+  box(g, a.name === 'Pig' || a.name === 'Cow' ? '#e8798f' : a.trim, a.snout[0], a.snout[1], .14, 0, .66, -.5);
+  for (const x of [-.14, .14]) {
+    const up = a.ears === 'eyes' ? .98 : .8;
+    if (a.ears === 'eyes') box(g, a.head, .18, .18, .18, x, .96, -.28);
+    box(g, '#ffffff', .1, .1, .03, x, up, -.455); box(g, '#111111', .05, .06, .03, x, up, -.47);
+    if (a.ears === 'up') box(g, a.trim, .14, .16, .08, x * 1.3, .98, -.2);
+    if (a.ears === 'side') box(g, a.head, .18, .1, .1, x * 2, .82, -.22);
+    if (a.ears === 'horns') box(g, '#e8dcc0', .08, .22, .08, x * 1.3, 1.0, -.2);
+  }
+  if (a.name === 'Sheep') box(g, a.body, .5, .16, .3, 0, .98, -.2);
+  if (a.spots) { box(g, a.trim, .2, .03, .26, -.14, .61, .14); box(g, a.trim, .03, .2, .24, .315, .42, .1); }
+  if (a.name === 'Duck') for (const x of [-.34, .34]) box(g, a.trim, .08, .2, .34, x, .44, .08);
+  box(g, a.trim, .12, .12, .12, 0, .52, .42);
+  return g;
+}
+
+/* ---------- world ---------- */
+const rows = new Map();
+let nextRow = -12, path = 0, lastType = 'grass', streak = 0;
+const hardness = i => clamp(i / 120, 0, 1);
+
+function pickType(i) {
+  if (i < 4) return 'grass';
+  const h = hardness(i);
+  // longer runs of danger, and fewer breathers, the further you go
+  if (lastType !== 'grass' && (streak >= 2 + Math.floor(h * 4) || Math.random() < .42 - h * .3)) return 'grass';
+  const bag = ['road', 'road', 'road', 'creek', 'creek', 'mud'];
+  if (i > 25) bag.push('stampede');
+  let t = bag[Math.random() * bag.length | 0];
+  if (t === 'mud' && lastType === 'mud') t = 'road';
+  return t;
+}
+
+function mover(row, make, len, i) {
+  const g = make(); g.userData = {len, i}; row.group.add(g); row.movers.push(g);
+}
+function tractor(dir) {
+  const g = new THREE.Group(), paint = ['#d8382e', '#2e86d8', '#3fa34d', '#f2a11f'][Math.random() * 4 | 0];
+  box(g, paint, 1.05, .4, .6, .1 * dir, .45, 0); box(g, '#bfe6ff', .48, .42, .52, -.22 * dir, .86, 0); box(g, paint, .56, .08, .62, -.22 * dir, 1.1, 0);
+  box(g, '#333333', .1, .34, .1, .42 * dir, .82, .1);
+  for (const z of [-.34, .34]) { box(g, '#1c1c1c', .52, .52, .16, -.3 * dir, .27, z); box(g, '#1c1c1c', .34, .34, .16, .45 * dir, .18, z); }
+  return g;
+}
+function truck(dir) {
+  const g = new THREE.Group();
+  box(g, '#8a5a30', 1.7, .5, .72, -.25 * dir, .55, 0); box(g, '#e8c04a', 1.5, .3, .6, -.25 * dir, .93, 0);
+  box(g, '#5b6ee1', .55, .72, .72, .95 * dir, .6, 0); box(g, '#bfe6ff', .08, .26, .6, 1.23 * dir, .76, 0);
+  for (const x of [-.8, .1, .9]) for (const z of [-.36, .36]) box(g, '#1c1c1c', .34, .34, .14, x * dir, .17, z);
+  return g;
+}
+function log(len) {
+  const g = new THREE.Group();
+  box(g, '#8b5a2b', len, .26, .72, 0, .03, 0);
+  for (const x of [-len / 2, len / 2]) box(g, '#d8a86a', .06, .22, .66, x, .03, 0);
+  return g;
+}
+function bull() {
+  const g = new THREE.Group();
+  box(g, '#6b3a22', 1.1, .6, .6, 0, .55, 0); box(g, '#54301c', .42, .42, .46, .65, .72, 0);
+  for (const z of [-.3, .3]) box(g, '#efe4c8', .1, .1, .24, .7, .96, z);
+  for (const x of [-.36, .36]) for (const z of [-.2, .2]) box(g, '#2b160c', .14, .28, .14, x, .14, z);
+  return g;
+}
+
+function addRow(i) {
+  const type = pickType(i), h = hardness(i), group = new THREE.Group();
+  streak = type === 'grass' ? 0 : streak + 1; lastType = type;
+  group.position.z = -i; scene.add(group);
+  const row = {i, type, group, movers:[], blocked:new Set(), dir:Math.random() < .5 ? 1 : -1, offset:rnd(0, 30), speed:0, period:24};
+  const colors = {grass:i % 2 ? '#8ccf4a' : '#99da55', road:'#8b6a4a', creek:'#4aa8d8', mud:'#6a4326', stampede:'#b08a58'};
+  const low = type === 'creek' ? -.2 : 0;
+  box(group, colors[type], 9, .6, 1, 0, -.3 + low, 0).castShadow = false;
+  for (const x of [-10, 10]) box(group, new THREE.Color(colors[type]).multiplyScalar(.72).getStyle(), 11, .6, 1, x, -.3 + low, 0).castShadow = false;
+  if (type === 'grass') {
+    // a path of free columns runs from one grass row to the next so there is always a way through
+    const next = clamp(path + (Math.random() * 3 | 0) - 1, -EDGE + 1, EDGE - 1);
+    const free = new Set([path, next]); path = next;
+    for (let x = -EDGE - 3; x <= EDGE + 3; x++) {
+      const outside = Math.abs(x) > EDGE;
+      if (!outside && (i < 3 || free.has(x) || Math.random() > .1 + h * .22)) continue;
+      if (outside && Math.random() > .5) continue;
+      if (!outside) row.blocked.add(x);
+      const kind = Math.random();
+      if (kind < .45) { box(group, '#7a4a24', .24, .4, .24, x, .2, 0); box(group, '#2f8f3e', .72, rnd(.5, 1.1), .72, x, .8, 0); }
+      else if (kind < .75) { box(group, '#e8c04a', .74, .56, .62, x, .28, 0); box(group, '#c79a2c', .1, .58, .64, x, .28, 0); }
+      else { box(group, '#9a9ca3', .66, .42, .6, x, .21, 0); box(group, '#b9bbc2', .34, .24, .34, x - .08, .52, 0); }
+    }
+  } else if (type === 'road') {
+    const big = Math.random() < .3, count = 2 + (Math.random() < h ? 1 : 0);
+    row.speed = rnd(1.5, 2.3) + h * rnd(1.4, 2.6); row.period = 22;
+    for (let k = 0; k < count; k++) mover(row, () => big ? truck(row.dir) : tractor(row.dir), big ? 2.3 : 1.3, k * row.period / count + rnd(-1, 1));
+  } else if (type === 'creek') {
+    const count = 6, len = h > .6 ? 2 : h > .25 ? 2.4 : 3;
+    row.speed = rnd(.8, 1.3) + h * 1.1; row.period = 24;
+    // neighbouring creeks flow opposite ways so logs keep meeting
+    const below = rows.get(i - 1); if (below?.type === 'creek') row.dir = -below.dir;
+    for (let k = 0; k < count; k++) mover(row, () => log(len), len, k * row.period / count + rnd(-.4, .4));
+  } else if (type === 'mud') {
+    for (let k = 0; k < 14; k++) box(group, k % 2 ? '#573419' : '#7d5232', rnd(.3, .9), .04, rnd(.2, .6), rnd(-EDGE, EDGE), .01, rnd(-.3, .3));
+  } else {
+    row.speed = 17 + h * 6; row.period = row.speed * (rnd(4.2, 5.5) - h * 1.6);
+    for (let k = 0; k < 4; k++) mover(row, bull, 1.5, k * 1.9);
+    row.sign = new THREE.Group(); group.add(row.sign);
+    box(row.sign, '#4a2a12', .12, .9, .12, 0, .45, 0); box(row.sign, '#ff2d20', .5, .5, .14, 0, 1.0, 0); box(row.sign, '#ffffff', .1, .3, .16, 0, 1.02, 0);
+    row.sign.position.set(-row.dir * 3.5, 0, -.42);
+    for (const g of row.movers) g.scale.x = row.dir;
+  }
+  rows.set(i, row);
+}
+
+// x position of a mover at time t
+const moverX = (row, m, t) => {
+  const d = row.offset + m.userData.i + t * row.speed;
+  return row.dir * ((((d % row.period) + row.period) % row.period) - row.period / 2);
+};
+const hitBy = (row, x, t) => row.movers.find(m => Math.abs(moverX(row, m, t) - x) < m.userData.len / 2 + .24);
+const logAt = (row, x, t) => row.movers.find(m => Math.abs(moverX(row, m, t) - x) < m.userData.len / 2 + .12);
+
+/* ---------- sound ---------- */
+let AC = null, master, muted = false, beat = 0, nextBeat = 0;
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = muted ? 0 : .5; master.connect(AC.destination);
+  } catch { AC = null; }
+}
+function tone(freq, dur, type = 'square', vol = .12, slide = 0, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(slide, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(master); o.start(t); o.stop(t + dur + .02);
+}
+// an original two-bar banjo-ish loop
+const TUNE = [62, 0, 66, 69, 71, 69, 66, 0, 64, 0, 67, 71, 69, 66, 62, 0];
+const BASS = [38, 45, 38, 45, 43, 50, 45, 45];
+function music() {
+  if (!AC || state !== 'play') return;
+  if (nextBeat < AC.currentTime) nextBeat = AC.currentTime;
+  while (nextBeat < AC.currentTime + .2) {
+    const note = TUNE[beat % 16], d = nextBeat - AC.currentTime, hz = n => 440 * 2 ** ((n - 69) / 12);
+    if (note) tone(hz(note), .14, 'triangle', .09, 0, d);
+    if (beat % 2 === 0) tone(hz(BASS[beat / 2 % 8]), .18, 'square', .035, 0, d);
+    beat++; nextBeat += .16;
+  }
+}
+
+/* ---------- player ---------- */
+let kind = clamp(Number(load('mudfoot-animal')) || 0, 0, ANIMALS.length - 1);
+let best = Number(load('mudfoot-best')) || 0;
+let me, hero, state = 'menu', t = 0, slide = -9, camRow = 0, queued = null, overAt = 0;
+const splats = [];
+const slideWall = new THREE.Group(); scene.add(slideWall);
+for (let k = 0; k < 90; k++) {
+  const s = rnd(.5, 1.3);
+  box(slideWall, ['#5a3418', '#6e4422', '#4a2a12'][k % 3], s, s, s, rnd(-11, 11), rnd(0, .6), rnd(0, 2.6));
+}
+
+function setAnimal(k) {
+  kind = k; save('mudfoot-animal', k);
+  if (hero) scene.remove(hero);
+  hero = buildAnimal(ANIMALS[k]); scene.add(hero);
+  if (me) hero.position.set(me.x, 0, -me.row);
+  [...$('animals').children].forEach((b, i) => b.setAttribute('aria-pressed', i === k));
+}
+function reset() {
+  for (const r of rows.values()) scene.remove(r.group);
+  rows.clear(); nextRow = -12; path = 0; lastType = 'grass'; streak = 0;
+  for (const s of splats.splice(0)) scene.remove(s.m);
+  while (nextRow < 20) addRow(nextRow++);
+  me = {x:0, row:0, score:0, hop:null, stuck:0, dead:null, deadT:0, moved:false};
+  t = 0; slide = -7; camRow = 0; queued = null;
+  setAnimal(kind);
+  hero.rotation.y = 0; hero.scale.set(1, 1, 1);
+}
+
+function move(dx, dz) {
+  if (state !== 'play' || me.dead) return false;
+  if (me.hop) { queued = [dx, dz]; return false; }
+  if (me.stuck > 0) { queued = [dx, dz]; return false; }
+  const row = me.row + dz, target = rows.get(row);
+  if (!target) return false;
+  let x = me.x + dx;
+  if (target.type !== 'creek') x = Math.round(x);
+  hero.rotation.y = dx ? -dx * Math.PI / 2 : dz < 0 ? Math.PI : 0;
+  if (Math.abs(x) > EDGE + .4 || target.blocked.has(x)) { tone(110, .08, 'square', .08); return false; }
+  me.hop = {x0:me.x, z0:me.row, x, row, k:0};
+  me.moved = true;
+  tone(ANIMALS[kind].pitch, .09, 'square', .09, ANIMALS[kind].pitch * 1.7);
+  return true;
+}
+function land() {
+  const {x, row} = me.hop;
+  me.x = x; me.row = row; me.hop = null;
+  const r = rows.get(row);
+  if (row > me.score) { me.score = row; if (row % 25 === 0) [523, 659, 784].forEach((f, i) => tone(f, .14, 'square', .1, 0, i * .08)); }
+  while (nextRow < me.score + 20) addRow(nextRow++);
+  for (const [i, old] of rows) if (i < me.score - 14) { scene.remove(old.group); rows.delete(i); }
+  if (r.type === 'mud') { me.stuck = .34; tone(90, .2, 'sawtooth', .1, 45); splash('#5a3418', 7); }
+  if (r.type === 'creek' && !logAt(r, me.x, t)) die('sunk');
+}
+function splash(color, n) {
+  for (let k = 0; k < n; k++) {
+    const m = box(scene, color, .14, .14, .14, me.x, .2, -me.row);
+    splats.push({m, vx:rnd(-2.5, 2.5), vy:rnd(2, 5), vz:rnd(-2.5, 2.5), life:.7});
+  }
+}
+const ENDINGS = {
+  flat:'Flattened by farm traffic.', bulls:'Trampled in the stampede.', sunk:'Glug. Animals are not boats.',
+  buried:'The mudslide caught up.', swept:'Floated off to the next county.',
+};
+function die(how) {
+  if (me.dead) return;
+  me.dead = how; me.deadT = 0; state = 'over'; overAt = performance.now() + 900; queued = null;
+  if (how === 'sunk') { splash('#bfe8ff', 14); tone(300, .4, 'sine', .2, 60); }
+  else { splash('#5a3418', 12); tone(160, .35, 'sawtooth', .2, 40); }
+  const record = me.score > best;
+  if (record) { best = me.score; save('mudfoot-best', best); }
+  setTimeout(() => {
+    if (state !== 'over') return;
+    $('title').textContent = record ? 'NEW BEST!' : 'SPLAT!';
+    $('text').textContent = `${ENDINGS[how]} You made ${me.score} hops.`;
+    $('go').textContent = 'AGAIN';
+    $('panel').hidden = false;
+  }, 900);
+}
+
+function step(dt) {
+  t += dt;
+  if (me.hop) {
+    me.hop.k += dt / HOP;
+    if (me.hop.k >= 1) land();
+  } else if (!me.dead) {
+    const r = rows.get(me.row);
+    if (r.type === 'creek') {
+      const l = logAt(r, me.x, t - dt);
+      if (l) me.x += moverX(r, l, t) - moverX(r, l, t - dt);
+      if (Math.abs(me.x) > EDGE + .9) die('swept');
+    }
+    me.stuck -= dt;
+  }
+  if (queued && !me.hop && me.stuck <= 0 && state === 'play') { const q = queued; queued = null; move(...q); }
+  if (!me.dead) {
+    // collide with whichever row the animal is mostly in
+    const half = me.hop && me.hop.k < .5;
+    const r = rows.get(half || !me.hop ? me.row : me.hop.row);
+    const x = me.hop ? me.hop.x0 + (me.hop.x - me.hop.x0) * me.hop.k : me.x;
+    if ((r.type === 'road' || r.type === 'stampede') && hitBy(r, x, t)) die(r.type === 'road' ? 'flat' : 'bulls');
+    if (state === 'play' && me.moved) {
+      slide = Math.max(slide + (.45 + hardness(me.score) * .75) * dt, me.score - 8);
+      if (slide > me.row - .7) die('buried');
+    }
+  }
+}
+
+function draw(dt) {
+  for (const r of rows.values()) {
+    for (const m of r.movers) m.position.x = moverX(r, m, t);
+    if (r.sign) {
+      const lead = r.movers.reduce((a, m) => Math.min(a, (r.period - ((r.offset + m.userData.i + t * r.speed) % r.period)) % r.period), r.period);
+      r.sign.visible = lead / r.speed < 1.1 && Math.floor(t * 8) % 2 === 0;
+    }
+  }
+  if (me.hop) {
+    const {x0, z0, x, row, k} = me.hop, onWater = rows.get(row).type === 'creek' ? -.04 : 0;
+    hero.position.set(x0 + (x - x0) * k, Math.sin(Math.PI * clamp(k, 0, 1)) * .55 + onWater, -(z0 + (row - z0) * k));
+    hero.scale.set(1, 1 + Math.sin(Math.PI * k) * .15, 1);
+  } else if (!me.dead) {
+    const type = rows.get(me.row).type;
+    hero.position.set(me.x, type === 'creek' ? .14 : type === 'mud' ? -.08 : 0, -me.row);
+    hero.scale.set(1, 1 + Math.sin(t * 5) * .02, 1);
+  } else {
+    me.deadT += dt;
+    if (me.dead === 'sunk') hero.position.y = -me.deadT * 1.6;
+    else { hero.scale.set(1.3, .12, 1.3); hero.position.y = .03; }
+  }
+  if (me.dead === 'buried') slide = Math.min(slide + dt * 3, me.row + .8);
+  slideWall.position.z = -slide + .2;
+  for (let i = splats.length - 1; i >= 0; i--) {
+    const s = splats[i];
+    s.life -= dt; s.vy -= 14 * dt;
+    s.m.position.x += s.vx * dt; s.m.position.y += s.vy * dt; s.m.position.z += s.vz * dt;
+    if (s.life <= 0) { scene.remove(s.m); splats.splice(i, 1); }
+  }
+  const want = Math.max(me.hop ? me.hop.row : me.row, slide + 3);
+  camRow += (want - camRow) * (1 - Math.exp(-5 * dt));
+  const cx = clamp(me.x, -EDGE, EDGE) * .35, cz = -camRow + ($('panel').hidden ? -2.2 : 1.8);
+  camera.position.set(cx + 6, 11, cz + 9); camera.lookAt(cx, 0, cz);
+  sun.position.set(cx - 8, 16, cz + 5); sun.target.position.set(cx, 0, cz);
+  $('score').textContent = state === 'menu' ? '' : me.score;
+  $('best').textContent = best ? 'BEST ' + best : '';
+  renderer.render(scene, camera);
+}
+
+/* ---------- input ---------- */
+function start() { initAudio(); reset(); state = 'play'; $('panel').hidden = true; $('go').blur(); }
+ANIMALS.forEach((a, k) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.innerHTML = `<i style="background:${a.body}"></i>${a.name}`;
+  b.onclick = () => { initAudio(); if (state === 'over') { reset(); state = 'menu'; } setAnimal(k); tone(a.pitch, .15, 'square', .12, a.pitch * 1.7); };
+  $('animals').append(b);
+});
+$('go').onclick = start;
+const DIRS = {ArrowUp:[0, 1], KeyW:[0, 1], Space:[0, 1], ArrowDown:[0, -1], KeyS:[0, -1], ArrowLeft:[-1, 0], KeyA:[-1, 0], ArrowRight:[1, 0], KeyD:[1, 0]};
+addEventListener('keydown', e => {
+  if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; return; }
+  if (e.code === 'Enter' && state !== 'play' && e.target.tagName !== 'BUTTON' && performance.now() > overAt) return start();
+  const d = DIRS[e.code];
+  if (!d || state !== 'play') return;
+  e.preventDefault();
+  if (!e.repeat) move(...d);
+});
+let down = null;
+renderer.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+addEventListener('pointerup', e => {
+  if (!down || state !== 'play') { down = null; return; }
+  const dx = e.clientX - down[0], dy = e.clientY - down[1]; down = null;
+  if (Math.hypot(dx, dy) < 24) move(0, 1);
+  else if (Math.abs(dx) > Math.abs(dy)) move(Math.sign(dx), 0);
+  else move(0, dy < 0 ? 1 : -1);
+});
+
+/* ---------- autopilot, used to check the levels can be crossed ---------- */
+function safe(x, row) {
+  const r = rows.get(row);
+  if (!r || r.blocked.has(x) || Math.abs(x) > EDGE + .4) return false;
+  if (r.type === 'road' || r.type === 'stampede') {
+    for (let s = .05; s <= (r.type === 'road' ? .5 : .65); s += .03) if (hitBy(r, x, t + s)) return false;
+  }
+  if (r.type === 'creek') {
+    const l = logAt(r, x, t + HOP);
+    if (!l || Math.abs(x) > EDGE) return false;
+  }
+  return true;
+}
+function bot() {
+  if (me.hop || me.stuck > 0 || me.dead) return;
+  const at = (dx, dz) => rows.get(me.row + dz).type === 'creek' ? me.x + dx : Math.round(me.x + dx);
+  const ok = ([dx, dz]) => safe(at(dx, dz), me.row + dz);
+  // head for the nearest column that leads forward
+  const open = [0, 1, -1, 2, -2, 3, -3, 4, -4].find(d => !rows.get(me.row + 1).blocked.has(Math.round(me.x) + d) && Math.abs(Math.round(me.x) + d) <= EDGE);
+  const here = rows.get(me.row).type === 'creek' || safe(Math.round(me.x), me.row);
+  const side = open ? [Math.sign(open), 0] : null;
+  const choice = ok([0, 1]) ? [0, 1] : side && ok(side) ? side : here ? null : [[1, 0], [-1, 0], [0, -1]].find(ok);
+  if (choice) move(...choice);
+}
+
+window.mudfoot = {step, draw, get me() { return me; }, get state() { return state; }};
+reset();
+if (params.has('autotest')) {
+  const results = [];
+  for (let n = 0; n < Number(params.get('autotest') || 20); n++) {
+    reset(); state = 'play';
+    while (!me.dead && me.score < 200 && t < 600) { bot(); step(1 / 60); }
+    results.push({score:me.score, end:me.dead || 'alive', s:Math.round(t)});
+  }
+  document.title = 'AUTOTEST ' + JSON.stringify(results);
+} else {
+  if (params.has('shot')) {
+    state = 'play'; $('panel').hidden = true; $('back').hidden = true;
+    const goal = Number(params.get('shot'));
+    for (let tries = 0; tries < 60; tries++) {
+      reset(); state = 'play';
+      while (!me.dead && me.score < goal && t < 60) { bot(); step(1 / 60); }
+      if (!me.dead) break;
+    }
+    camRow = me.row;
+    renderer.setAnimationLoop(() => draw(0));
+  } else {
+    let last = performance.now();
+    renderer.setAnimationLoop(now => {
+      const dt = clamp((now - last) / 1000, 0, .05); last = now;
+      if (params.has('autopilot') && state === 'play') bot();
+      step(dt); music(); draw(dt);
+    });
+    if (params.has('autopilot')) start();
+  }
+}
+</script>
+</body>
+</html>
