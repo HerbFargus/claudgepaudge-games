@@ -264,6 +264,46 @@ function crunch(vol) {
   s.connect(f).connect(g).connect(master); s.start(t, Math.random()); s.stop(t + .5);
 }
 
+// a deeply unserious moo: hummed "mm", a huge wobbly "OOOO" through two vowel filters,
+// then either a squeaky voice crack or a long sad droop
+function moo(ctx, out, delay = 0) {
+  const t = ctx.currentTime + delay, long = rnd(.9, 1.5), base = rnd(95, 175);
+  const voice = ctx.createOscillator(), wobble = ctx.createOscillator(), depth = ctx.createGain(), amp = ctx.createGain();
+  voice.type = 'sawtooth';
+  const pitch = voice.frequency;
+  pitch.setValueAtTime(base * .8, t);
+  pitch.exponentialRampToValueAtTime(base * 1.7, t + long * .35);
+  pitch.exponentialRampToValueAtTime(base * 1.25, t + long * .7);
+  pitch.exponentialRampToValueAtTime(base * (Math.random() < .5 ? 3.4 : .55), t + long);
+  wobble.frequency.setValueAtTime(5, t); wobble.frequency.linearRampToValueAtTime(14, t + long);
+  depth.gain.setValueAtTime(2, t); depth.gain.linearRampToValueAtTime(base * .22, t + long);
+  wobble.connect(depth).connect(pitch);
+  amp.gain.setValueAtTime(.001, t);
+  amp.gain.exponentialRampToValueAtTime(1.4, t + .1);
+  amp.gain.setValueAtTime(1.4, t + long * .75);
+  amp.gain.exponentialRampToValueAtTime(.001, t + long);
+  for (const [from, peak, to, q] of [[250, 520, 330, 5], [800, 1100, 2100, 8]]) {
+    const vowel = ctx.createBiquadFilter();
+    vowel.type = 'bandpass'; vowel.Q.value = q;
+    vowel.frequency.setValueAtTime(from, t);
+    vowel.frequency.exponentialRampToValueAtTime(peak, t + long * .4);
+    vowel.frequency.exponentialRampToValueAtTime(to, t + long);
+    voice.connect(vowel).connect(amp);
+  }
+  amp.connect(out);
+  for (const o of [voice, wobble]) { o.start(t); o.stop(t + long + .05); }
+}
+let lastMoo = -1;
+// a whole herd at once becomes a staggered chorus of at most three
+function moos() {
+  if (!AC) return;
+  if (AC.currentTime > lastMoo + 1) lastMoo = AC.currentTime - .28;
+  const next = lastMoo + .28;
+  if (next > AC.currentTime + .6) return;
+  lastMoo = next;
+  moo(AC, master, Math.max(0, next - AC.currentTime));
+}
+
 /* ---------- run state ---------- */
 let things = [], debris = [], pops = [], run = null, state = 'menu', clock = 0, msgTime = 0, shake = 0;
 const keys = {left:false, right:false};
@@ -358,7 +398,7 @@ function smash(t) {
   const push = (t.g.position.x - run.x) * 3;
   if (t.kind === 'hiker' || t.kind === 'cow') {
     fling(t.g, push + rnd(-6, 6), rnd(12, 19), -run.v * rnd(.7, 1.3), 9, 2.5);
-    if (t.kind === 'cow') tone(150, .5, 'sawtooth', .16, 110);
+    if (t.kind === 'cow') moos();
     else tone(rnd(500, 700), .25, 'square', .08, 1100);
   } else {
     // break it into its pieces
@@ -540,7 +580,7 @@ function bot() {
   keys.left = bestX < run.x - .7; keys.right = bestX > run.x + .7;
 }
 
-window.alp = {step, draw, start, keys, get run() { return run; }, get state() { return state; }};
+window.alp = {moo, step, draw, start, keys, get run() { return run; }, get state() { return state; }};
 reset(); shop(); populate();
 if (params.has('autotest')) {
   const results = {};
