@@ -279,7 +279,7 @@ function reset() {
   clear();
   const maxHp = 100 + level('tough') * 25;
   landAt = null;
-  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:14, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
+  run = {x:0, z:0, y:groundY(0, 0), vy:0, lastFloor:groundY(0, 0), vx:0, v:10, hp:maxHp, maxHp, r:1.15 + level('size') * .13, earned:0, nextRow:-30, nextPower:-110,
     spike:0, snow:0, rocket:0, village:500, smashed:0};
   msgTime = 0; $('msg').textContent = ''; stone.rotation.set(0, 0, 0);
 }
@@ -399,14 +399,14 @@ function step(dt) {
   if (state === 'play') {
     const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0), grip = 13 + level('steer') * 1.8;
     run.vx += (steer * grip - run.vx) * Math.min(1, (4 + level('steer') * .5) * dt);
-    const top = 28 + level('speed') * 2 + clamp(-run.z / 100, 0, 14) + (run.rocket > 0 ? 22 : 0);
+    const top = 20 + level('speed') * 1.5 + clamp(-run.z / 160, 0, 10) + (run.rocket > 0 ? 14 : 0);
     run.v += (top - run.v) * Math.min(1, (run.rocket > 0 ? 3 : .45 + level('speed') * .05) * dt);
     run.x += run.vx * dt; run.z -= run.v * dt;
     const over = Math.abs(run.x) - (HALF - .5);
     if (over > 0) run.vx -= Math.sign(run.x) * over * 26 * dt;
     if (Math.abs(run.x) > HALF + 3) { run.x = Math.sign(run.x) * (HALF + 3); run.vx *= -.5; }
     // steeper ground speeds the boulder up, rises slow it down
-    run.v = Math.max(8, run.v + (bumps(run.x, run.z - 1) < bumps(run.x, run.z) ? 5 : -5) * dt);
+    run.v = Math.max(8, run.v + (bumps(run.x, run.z - 1) < bumps(run.x, run.z) ? 3 : -3) * dt);
     const floor = groundY(run.x, run.z);
     run.vy -= 32 * dt; run.y += run.vy * dt;
     if (run.y <= floor) {
