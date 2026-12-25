@@ -293,9 +293,28 @@ function moo(ctx, out, delay = 0) {
   amp.connect(out);
   for (const o of [voice, wobble]) { o.start(t); o.stop(t + long + .05); }
 }
+// the cows are terribly well spoken: use the device's British voice, a man's if we can find one
+const speech = window.speechSynthesis;
+const REMARKS = ['Moo.', 'Moo.', 'Mooooo.', 'I say. Moo.', 'Moo, actually.'];
+function poshVoice() {
+  const british = speech.getVoices().filter(v => /^en[-_]GB/i.test(v.lang));
+  return british.find(v => /daniel|arthur|george|ryan|oliver|thomas|uk english male/i.test(v.name)) || british[0];
+}
+speech?.getVoices(); // some browsers only load the list once asked
+function speakMoo() {
+  if (speech.speaking || speech.pending) return; // one cow at a time, it's only polite
+  const u = new SpeechSynthesisUtterance(REMARKS[Math.random() * REMARKS.length | 0]);
+  u.lang = 'en-GB';
+  const voice = poshVoice();
+  if (voice) u.voice = voice;
+  u.rate = rnd(.7, .85); u.pitch = rnd(.75, .95);
+  speech.speak(u);
+}
 let lastMoo = -1;
-// a whole herd at once becomes a staggered chorus of at most three
+// without speech, a whole herd becomes a staggered chorus of at most three synthesised moos
 function moos() {
+  if (muted || testing) return;
+  if (speech && speech.getVoices().length) return speakMoo();
   if (!AC) return;
   if (AC.currentTime > lastMoo + 1.6) lastMoo = AC.currentTime - .5;
   const next = lastMoo + .5;
@@ -551,7 +570,7 @@ $('go').onclick = start;
 const KEYMAP = {ArrowLeft:'left', KeyA:'left', ArrowRight:'right', KeyD:'right'};
 addEventListener('keydown', e => {
   if (KEYMAP[e.code]) { keys[KEYMAP[e.code]] = true; e.preventDefault(); }
-  else if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : .5; }
+  else if (e.code === 'KeyM') { muted = !muted; if (muted) speech?.cancel(); if (master) master.gain.value = muted ? 0 : .5; }
 });
 addEventListener('keyup', e => { if (KEYMAP[e.code]) keys[KEYMAP[e.code]] = false; });
 const touches = new Map();
