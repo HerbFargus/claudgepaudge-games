@@ -16,6 +16,10 @@ canvas{display:block;touch-action:none}
 .bar i{display:block;height:100%}
 #msg{left:0;right:0;top:24%;text-align:center;font:clamp(28px,6vw,54px) Impact,"Arial Black",sans-serif;color:#ffd23f}
 .pop{font:bold 18px Impact,"Arial Black",sans-serif;color:#ffe45c;transform:translate(-50%,-50%)}
+#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;transition:opacity .9s}
+#ending{position:fixed;left:0;right:0;bottom:3%;display:flex;justify-content:center}
+#ending>div{margin:0 10px;max-width:440px;padding:10px 18px;text-align:center;background:#3a2718e6;border:3px solid #ffd23f;border-radius:14px}
+#ending h2{margin:0;font:28px Impact,"Arial Black",sans-serif;color:#ffd23f}
 #back{position:fixed;left:10px;top:10px;color:#fff;text-shadow:1px 2px 0 #123}
 #panel{position:fixed;inset:0;display:flex;overflow:auto;background:#0b1e3a66}
 #panel>div{margin:auto;width:min(520px,94vw);padding:14px 16px;text-align:center;background:#3a2718f2;border:4px solid #ffd23f;border-radius:14px}
@@ -25,6 +29,7 @@ p{margin:6px 0}
 #shop button{padding:6px;font:12px Verdana,sans-serif;color:#fff;background:#7a4a24;border:3px solid #241408;border-radius:10px;cursor:pointer}
 #shop button:disabled{opacity:.55;cursor:default}
 #shop b{display:block;font-size:13px}
+#again{font:20px Impact,"Arial Black",sans-serif;padding:6px 24px;border:3px solid #000;border-radius:22px;color:#fff;background:linear-gradient(#8ee33c,#2e8b00);cursor:pointer}
 #go{font:24px Impact,"Arial Black",sans-serif;padding:8px 36px;border:3px solid #000;border-radius:26px;color:#fff;background:linear-gradient(#8ee33c,#2e8b00);cursor:pointer}
 [hidden]{display:none!important}
 </style>
@@ -36,13 +41,19 @@ p{margin:6px 0}
 <div id="dist" class="hud"></div>
 <div id="msg" class="hud"></div>
 <div id="status" class="hud"><span>Boulder</span><div class="bar"><i id="hp"></i></div><div class="bar" id="powerbar"><i id="power"></i></div></div>
+<div id="ending" hidden><div>
+  <h2>HOME AT LAST</h2>
+  <p>Six upgrades, one very tired boulder, one very large hot chocolate.</p>
+  <button id="again" type="button">Back to the mountain</button>
+</div></div>
+<div id="fade"></div>
 <div id="panel"><div>
   <h1 id="title">ALP SMASHER</h1>
   <p id="text">You are a boulder. The village below is not ready.</p>
   <p id="bank"></p>
   <div id="shop"></div>
   <button id="go">ROLL!</button>
-  <p><button id="music" type="button">Music: on</button> <button id="testmoo" type="button">Test moo</button> <small id="moostatus"></small></p>
+  <p><button id="music" type="button">Music: on</button> <button id="testmoo" type="button">Test moo</button> <button id="visit" type="button" hidden>Visit the chalet</button> <small id="moostatus"></small></p>
   <p><small>Steer: arrows or A/D, or hold the left or right side of the screen &middot; M mutes, N music<br>Grab the glowing orbs: red spikes, white snow coat, orange rocket</small></p>
 </div></div>
 
@@ -50,7 +61,7 @@ p{margin:6px 0}
 import * as THREE from 'three';
 
 const params = new URLSearchParams(location.search);
-const testing = params.has('autotest') || params.has('shot');
+const testing = params.has('autotest') || params.has('shot') || params.has('chalet');
 const $ = id => document.getElementById(id);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -655,7 +666,7 @@ function smash(t) {
   run.earned += pay; run.smashed++;
   popup(`+${pay}`, t.x, 3.5);
   if (k.word && Math.random() < .7) popup(k.word[Math.random() * k.word.length | 0], t.x, 5.5);
-  if (!spiky && !heavy) {
+  if (!spiky && !heavy && !run.homeward) {
     run.hp -= k.hurt;
     run.v *= 1 - k.slow * (1 - level('speed') * .06);
     shake = Math.max(shake, k.hurt / 30);
@@ -733,7 +744,7 @@ function step(dt) {
     run.lastFloor = floor;
     for (const p of ['spike', 'snow', 'rocket']) run[p] = Math.max(0, run[p] - dt);
     // the mountain wears you down, faster the further you get
-    if (!run.spike && !run.snow) run.hp -= (1.6 - run.z / 450) * dt;
+    if (!run.spike && !run.snow && !run.homeward) run.hp -= (1.6 - run.z / 450) * dt;
     populate();
     const r = radius();
     for (const t of things) {
@@ -747,6 +758,7 @@ function step(dt) {
       run.earned += bonus; flash(`${run.village} m!  +CHF ${bonus}`, 2); run.village += 500;
     }
     if (run.hp <= 0) { run.hp = 0; finish(); }
+    else if (run.homeward && -run.z >= HOME) arrive();
   }
   things = things.filter(t => {
     if (t.gone) return false;
@@ -809,8 +821,164 @@ function draw(dt) {
   renderer.render(scene, camera);
 }
 
+/* ---------- the chalet ---------- */
+const HOME = 650; // metres of the last run
+const maxed = () => UPGRADES.every(u => level(u.id) >= MAX);
+const cosy = new THREE.Scene();
+cosy.background = new THREE.Color('#2a170c');
+const room = new THREE.Group(); cosy.add(room);
+const cosyLight = new THREE.HemisphereLight('#ffe3bd', '#4a2a18', 1.25);
+const fireLight = new THREE.PointLight('#ff8a2a', 30, 18); fireLight.position.set(-4.2, 1.6, -1.2);
+const lamp = new THREE.PointLight('#ffd9a0', 22, 20); lamp.position.set(2, 5, 3);
+cosy.add(cosyLight, fireLight, lamp);
+const ballMesh = (parent, color, r, x, y, z) => mesh(parent, rockGeo, color, r, r, r, x, y, z);
+// floor, walls and beams
+for (let i = 0; i < 16; i++) box(room, i % 2 ? '#8a5a30' : '#7a4c26', 1.2, .2, 12, -9 + i * 1.2, -.1, 0);
+for (let i = 0; i < 9; i++) {
+  const y = .35 + i * .7, c = i % 2 ? '#9a6638' : '#8a5a30';
+  if (y > 2 && y < 5.4) { box(room, c, 9.6, .68, .3, -4.8, y, -4); box(room, c, 4.8, .68, .3, 7.2, y, -4); }
+  else box(room, c, 19.2, .68, .3, 0, y, -4);
+}
+for (const x of [-7.5, 0, 7.5]) box(room, '#4a2a14', .4, 6.6, .4, x, 3.3, -3.7);
+box(room, '#4a2a14', 19, .45, .6, 0, 6.3, -3.5);
+// the window, with the mountains and falling snow behind it
+box(room, '#8fc3ea', 4.8, 3.4, .1, 2.4, 3.7, -4.6);
+for (const [x, h, w] of [[1, 2.4, 1.5], [2.6, 3, 1.7], [4, 2, 1.3]]) {
+  mesh(room, cone, '#6f86a8', w, h, .2, x, 2 + h / 2, -4.45);
+  mesh(room, cone, '#ffffff', w * .4, h * .4, .24, x, 2 + h * .8, -4.4);
+}
+box(room, '#eef4fb', 4.8, .5, .2, 2.4, 2.25, -4.3);
+const flakes = Array.from({length:40}, () => box(room, '#ffffff', .07, .07, .07, rnd(.1, 4.7), rnd(2.2, 5.3), -4.2));
+for (const x of [0, 2.4, 4.8]) box(room, '#5a3418', .16, 3.5, .2, x, 3.7, -3.95);
+for (const y of [2, 3.7, 5.4]) box(room, '#5a3418', 5, .18, .24, 2.4, y, -3.95);
+for (const x of [-.45, 5.25]) box(room, '#b8342a', .6, 3.6, .25, x, 3.7, -3.8); // curtains
+// stone fireplace with a live fire
+for (let i = 0; i < 4; i++) for (const x of [-5.9, -3]) box(room, i % 2 ? '#8b8d93' : '#74777f', .75, .62, 1.1, x, .32 + i * .64, -3.2);
+box(room, '#5d6068', 4.1, .4, 1.4, -4.45, 2.75, -3.15);
+box(room, '#1a0f0a', 2.2, 2.4, .2, -4.45, 1.2, -3.7);
+box(room, '#74777f', 2.2, 3.4, .7, -4.45, 4.6, -3.5);
+for (const x of [-4.85, -4.05]) box(room, '#4a2a14', 1.1, .25, .4, x, .2, -3.1).rotation.y = x < -4.4 ? .5 : -.5;
+const flames = Array.from({length:11}, (_, i) =>
+  mesh(room, cone, ['#ff5a1a', '#ff9a2a', '#ffd23f'][i % 3], .26, .9, .26, -4.45 + rnd(-.6, .6), .7, -3.05 + rnd(-.15, .2)));
+for (const flame of flames) flame.material = new THREE.MeshBasicMaterial({color:flame.material.color});
+// cuckoo clock and its pendulum
+box(room, '#6b3d1e', 1, 1.1, .3, -1.6, 4.3, -3.75); box(room, '#f4efe2', .6, .6, .05, -1.6, 4.25, -3.57);
+for (const side of [-1, 1]) box(room, '#4a2a14', .8, .16, .45, -1.6 + side * .3, 4.98, -3.7).rotation.z = -side * .6;
+const pendulum = new THREE.Group(); pendulum.position.set(-1.6, 3.75, -3.65); room.add(pendulum);
+box(pendulum, '#c9a24a', .04, .8, .04, 0, -.4, 0); ballMesh(pendulum, '#ffd23f', .14, 0, -.85, 0);
+// rug, armchair, side table
+mesh(room, new THREE.CylinderGeometry(1, 1, 1, 24), '#b8342a', 3.6, .06, 2.6, .2, .04, .2);
+mesh(room, new THREE.CylinderGeometry(1, 1, 1, 24), '#f4efe2', 2.6, .07, 1.8, .2, .05, .2);
+box(room, '#2f6b45', 3.4, .9, 2.2, 0, .55, -.6); box(room, '#2f6b45', 3.4, 2.8, .6, 0, 2, -1.7);
+for (const x of [-1.85, 1.85]) box(room, '#27573a', .6, 1.6, 2.2, x, 1.1, -.6);
+box(room, '#8a5a30', 1.4, .14, 1, 3.6, 1.2, 0); box(room, '#6b4226', .2, 1.2, .2, 3.6, .6, 0);
+for (const [x, y] of [[3.3, 1.38], [3.75, 1.38], [3.5, 1.6]]) box(room, '#ffd23f', .42, .22, .4, x, y, 0); // cheese
+// a goat asleep by the fire
+const goat = new THREE.Group(); goat.position.set(-3.4, -.25, .6); goat.rotation.y = .5; goat.scale.setScalar(1.1); room.add(goat); BUILD.goat(goat);
+// the boulder, content at last
+const hero = new THREE.Group(); hero.position.set(0, 2.3, -.45); room.add(hero);
+mesh(hero, lump, '#8b8d93', 1.35, 1.3, 1.25, 0, 0, 0);
+for (const x of [-.42, .42]) { // happy closed eyes and rosy cheeks
+  box(hero, '#22242a', .22, .08, .08, x - .1, .36, 1.28).rotation.z = .5;
+  box(hero, '#22242a', .22, .08, .08, x + .1, .36, 1.28).rotation.z = -.5;
+  box(hero, '#e8798f', .3, .16, .06, x * 1.7, .06, 1.2);
+}
+box(hero, '#22242a', .34, .08, .08, 0, -.04, 1.36);
+for (const [x, turn] of [[-.19, -.5], [.19, .5]]) box(hero, '#22242a', .16, .08, .08, x, 0, 1.35).rotation.z = turn;
+// a woolly hat
+mesh(hero, cone, '#d8382e', .8, 1, .8, .1, 1.6, 0).rotation.z = -.2; box(hero, '#f4efe2', 1.3, .22, 1.1, 0, 1.15, 0); ballMesh(hero, '#ffffff', .22, .24, 2.1, 0);
+// hands and the mug of hot chocolate
+const mug = new THREE.Group(); room.add(mug);
+mesh(mug, new THREE.CylinderGeometry(1, .9, 1, 14), '#d8382e', .5, .75, .5, 0, 0, 0);
+mesh(mug, new THREE.CylinderGeometry(1, 1, 1, 14), '#5a2f16', .43, .04, .43, 0, .38, 0);
+box(mug, '#ffffff', .3, .09, .04, 0, 0, .5); box(mug, '#ffffff', .09, .3, .04, 0, 0, .5);
+for (const [x, z] of [[-.18, .05], [.15, -.1], [.08, .18]]) box(mug, '#fff6e8', .17, .12, .17, x, .43, z);
+mesh(mug, new THREE.TorusGeometry(.22, .07, 6, 12), '#d8382e', 1, 1, 1, .55, 0, 0);
+for (const x of [-.6, .6]) ballMesh(mug, '#767a84', .3, x, -.12, .12);
+const steam = Array.from({length:7}, (_, i) => {
+  const m = new THREE.Mesh(rockGeo, new THREE.MeshBasicMaterial({color:'#ffffff', transparent:true, depthWrite:false}));
+  room.add(m); return {m, phase:i / 7};
+});
+
+let cosyClock = 0, sipped = false, fromRun = false;
+// a slow music-box waltz for the fireside: three beats to a bar
+const WALTZ = [[76,79,84], [83,79,74], [81,84,89], [88,84,79], [77,81,86], [83,79,86], [84,88,91], [84,0,0]];
+const WALTZ_ROOTS = [48, 43, 41, 48, 38, 43, 48, 48];
+function fireside() {
+  if (!AC) return;
+  if (nextBeat < AC.currentTime) nextBeat = AC.currentTime + .1;
+  while (nextBeat < AC.currentTime + .2) {
+    const bar = Math.floor(beat / 3) % WALTZ.length, k = beat % 3, root = WALTZ_ROOTS[bar];
+    if (musicOn) {
+      const n = WALTZ[bar][k];
+      if (n) note(AC, band, nextBeat, n, 1.1, 'sine', .22);
+      note(AC, band, nextBeat, k ? root + 19 : root, .5, 'triangle', k ? .08 : .2);
+      if (k === 0) for (const step of [12, 16, 19]) section(AC, band, nextBeat, root + step, 1.4, .014, 1200, .4);
+    }
+    for (let i = 0; i < 3; i++) if (Math.random() < .6) hiss(AC, band, noise, nextBeat + rnd(0, .45), rnd(1500, 4000), .02, rnd(.03, .12)); // crackle
+    beat++; nextBeat += .48;
+  }
+}
+function enterChalet() {
+  state = 'cosy'; cosyClock = 0; sipped = false; beat = 0;
+  for (const p of pops) p.el.remove();
+  pops = [];
+  if (rumble) rumble.gain.value = 0;
+  for (const id of ['panel', 'status', 'money', 'dist', 'msg']) $(id).hidden = true;
+  $('ending').hidden = false;
+}
+// fade to black, change rooms, fade back
+function fadeTo(change) {
+  $('fade').style.opacity = 1;
+  setTimeout(() => { change(); $('fade').style.opacity = 0; }, 950);
+}
+function arrive() {
+  state = 'over';
+  save.money += run.earned; save.finished = true; store();
+  flash('HOME!', 1); ball.visible = false;
+  fadeTo(enterChalet);
+}
+function leaveChalet() {
+  state = 'menu'; reset(); clear(); populate(); ball.visible = true;
+  for (const id of ['money', 'dist', 'msg']) $(id).hidden = false;
+  $('ending').hidden = true; $('panel').hidden = false;
+  $('title').textContent = 'ALP SMASHER'; $('text').textContent = 'The village has rebuilt. Shame.'; $('go').textContent = 'ROLL!';
+  shop();
+}
+function drawCosy(dt) {
+  cosyClock += dt;
+  if (band) band.gain.setTargetAtTime(.8, AC.currentTime, .3);
+  fireside();
+  const t = cosyClock;
+  flames.forEach((m, i) => { m.scale.y = .55 + .35 * Math.abs(Math.sin(t * (5 + i % 4) + i)); m.position.y = .25 + m.scale.y / 2; });
+  fireLight.intensity = 28 + Math.sin(t * 13) * 4 + Math.sin(t * 7.3) * 3;
+  for (const flake of flakes) { flake.position.y -= dt * .5; if (flake.position.y < 2.2) flake.position.y = 5.3; }
+  pendulum.rotation.z = Math.sin(t * 3) * .3;
+  // every few seconds: lift the mug, sip, sigh
+  const cycle = t % 6, lift = clamp(Math.min(cycle - 2, 4.4 - cycle) * 1.6, 0, 1);
+  mug.position.set(0, 1.45 + lift * .65, 1.35 - lift * .15);
+  mug.rotation.x = -lift * .55;
+  hero.rotation.x = -lift * .1; hero.position.y = 2.3 + Math.sin(t * 1.6) * .03;
+  if (lift > .95 && !sipped) {
+    sipped = true;
+    if (AC && !muted) { hiss(AC, master, noise, AC.currentTime, 900, .35, .25); tone(220, .5, 'sine', .12, 150, .7); }
+  }
+  if (lift === 0) sipped = false;
+  for (const s of steam) {
+    const k = (s.phase + t * .28) % 1;
+    s.m.position.set(mug.position.x + Math.sin(k * 7 + s.phase * 9) * .18, mug.position.y + .55 + k * 1.3, mug.position.z);
+    s.m.scale.setScalar(.06 + k * .13); s.m.material.opacity = (1 - k) * .35 * (1 - lift);
+  }
+  const back = 10.5 * Math.max(1, 1.15 / camera.aspect);
+  camera.position.set(Math.sin(t * .18) * .5, 3.7, back);
+  camera.lookAt(0, 2.1, -1);
+  renderer.render(cosy, camera);
+}
+
 /* ---------- shop and input ---------- */
 function shop() {
+  $('visit').hidden = !save.finished;
+  if (maxed() && !save.finished) { $('go').textContent = 'ROLL HOME'; $('text').textContent = 'Fully upgraded. One last run takes you home.'; }
   $('bank').textContent = `Bank: CHF ${save.money}` + (save.best ? ` · Best: ${save.best} m` : '');
   $('shop').replaceChildren(...UPGRADES.map(u => {
     const b = document.createElement('button'), n = level(u.id);
@@ -824,8 +992,16 @@ function shop() {
     return b;
   }));
 }
-function start() { initAudio(); if (AC) loadMoos(); beat = 0; reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur(); flash('SMASH!', 1.2); }
+function start() {
+  initAudio(); if (AC) loadMoos(); beat = 0; reset(); ball.visible = true; state = 'play'; $('panel').hidden = true; $('go').blur();
+  run.homeward = maxed() && !save.finished;
+  flash(run.homeward ? 'ROLL HOME!' : 'SMASH!', 1.6);
+}
 $('go').onclick = start;
+$('again').onclick = () => fadeTo(leaveChalet);
+$('visit').onclick = () => { initAudio(); fadeTo(enterChalet); };
+let titleTaps = 0;
+$('title').onclick = () => { if (++titleTaps % 5 === 0) { initAudio(); fadeTo(enterChalet); } };
 function toggleMusic() { musicOn = !musicOn; $('music').textContent = 'Music: ' + (musicOn ? 'on' : 'off'); }
 $('music').onclick = toggleMusic;
 $('testmoo').onclick = async () => {
@@ -886,6 +1062,9 @@ if (params.has('autotest')) {
     results[name] = {seconds:mid(0), metres:mid(1), francs:mid(2)};
   }
   document.title = 'AUTOTEST ' + JSON.stringify(results);
+} else if (params.has('chalet')) {
+  enterChalet(); cosyClock = Number(params.get('chalet'));
+  renderer.setAnimationLoop(() => drawCosy(0));
 } else if (params.has('shot')) {
   state = 'play'; $('panel').hidden = true; $('back').hidden = true;
   for (let i = 0; i < 30 * Number(params.get('shot')); i++) { bot(); step(1 / 30); }
@@ -898,7 +1077,7 @@ if (params.has('autotest')) {
     step(dt / 2); step(dt / 2);
     if (msgTime > 0 && (msgTime -= dt) <= 0) $('msg').textContent = '';
     if (rumble) rumble.gain.value = state === 'play' ? clamp(run.v / 40, 0, 1) * .5 : 0;
-    music(); draw(dt);
+    if (state === 'cosy') drawCosy(dt); else { music(); draw(dt); }
   });
 }
 </script>
