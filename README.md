@@ -1,5 +1,7 @@
 # claudgepaudge-games
 
+**[Play the games](https://herbfargus.github.io/claudgepaudge-games/)**
+
 My HTML games. Open `index.html` for the game portal.
 
 ## Adding a game
