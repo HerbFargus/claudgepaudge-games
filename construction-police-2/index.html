@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>Construction Police 2: Build It!</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#a9d9ea;font-family:"Trebuchet MS","Segoe UI",sans-serif;color:#38333f;-webkit-user-select:none;user-select:none;touch-action:none;overscroll-behavior:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#back,#mute{position:fixed;top:8px;z-index:9;color:#38333f;background:#fffdf6;padding:6px 10px;border:0;border-radius:5px;text-decoration:none;font:13px "Trebuchet MS",sans-serif;box-shadow:2px 3px 4px #2d1c3e55;cursor:pointer}
+#back{left:8px}#mute{right:8px}
+#stars{position:fixed;top:10px;left:0;right:0;display:flex;justify-content:center;gap:.3vw;pointer-events:none}#stars img{width:min(4.2vw,6vh)}
+.paper{background-color:#fffdf6;background-image:var(--grain);box-shadow:3px 6px 9px #2d1c3e66,inset 1px 1px 0 #fff,inset -1px -1px 0 #0002}
+#say{position:fixed;left:50%;top:clamp(46px,10vh,92px);transform:translateX(-50%) rotate(-.6deg);width:max-content;max-width:84vw;box-sizing:border-box;border-radius:22px;padding:8px 22px;font-size:clamp(17px,2.5vw,30px);font-weight:bold;text-align:center;pointer-events:none}
+#pick{position:fixed;left:0;right:0;bottom:2vh;display:flex;flex-direction:column;align-items:center;gap:1.8vh;pointer-events:none}
+#cards{display:flex;gap:1.6vw;justify-content:center;pointer-events:auto}
+.card{position:relative;width:min(28vw,34vh);text-align:center;font-weight:bold;font-size:clamp(14px,2vw,26px);cursor:pointer;transition:transform .16s}
+.four .card{width:min(21vw,34vh)}
+.card img{width:100%;display:block;pointer-events:none;filter:drop-shadow(3px 6px 4px #2d1c3e66)}.card img.hot{position:absolute;inset:0;opacity:0}
+.card span{position:absolute;left:0;right:0;bottom:7%}.card img.done{position:absolute;width:30%;right:-4%;top:-4%}
+.card.on{transform:scale(1.1) translateY(-6px) rotate(-1.5deg);z-index:2}.card.on img.hot{opacity:1}
+.card.no{opacity:.3;transform:scale(.78) rotate(4deg)}
+.card.hint{animation:wig .5s infinite alternate}@keyframes wig{from{rotate:-4deg}to{rotate:4deg}}
+.key{border-radius:40px;font-weight:bold;font-size:clamp(20px,3vw,28px);padding:11px 34px;text-align:center;background-color:#fcc62c;animation:press 1s infinite}@keyframes press{50%{transform:translateY(5px);box-shadow:1px 2px 3px #2d1c3e88}}
+#more{position:fixed;left:0;right:0;bottom:4vh;display:flex;justify-content:center;pointer-events:none}
+#title{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:7vh 10px 4vh;box-sizing:border-box;text-align:center;pointer-events:none}
+#title img{width:min(88vw,104vh);filter:drop-shadow(4px 7px 5px #2d1c3e77)}
+#grown{font-size:14px;border-radius:9px;padding:6px 14px;margin-top:14px}
+h1{position:absolute;opacity:0;margin:0}
+[hidden]{display:none!important}
+@media (min-aspect-ratio:1/1){#pick{left:32vw;right:1vw;bottom:9vh}#pick.mid{left:0;right:0}.card{width:min(19vw,44vh)}.four .card{width:min(15vw,40vh)}#pick.mid .card{width:min(25vw,52vh)}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<a id="back" href="../" tabindex="-1">&#8592; all games</a>
+<button id="mute" tabindex="-1">Sound on</button>
+<div id="stars" hidden></div>
+<div id="say" class="paper" hidden></div>
+<div id="more" hidden><div class="key paper">BUILD MORE!</div></div>
+<div id="pick" hidden><div id="cards"></div></div>
+<div id="title"><h1>Construction Police 2: Build It!</h1><img id="logo" alt=""><div><div id="go" class="key paper" style="pointer-events:auto;cursor:pointer;font-size:30px;display:inline-block;padding:13px 50px">GO!</div><div id="grown" class="paper">Grown-ups: tap, drag and hold. On a keyboard, arrows and the space bar do everything. No timers, no losing.</div></div></div>
+<script type="module">
+const $ = id => document.getElementById(id), rnd = (a, b) => a + Math.random() * (b - a), pick = a => a[Math.random() * a.length | 0], clamp = (v, a, b) => Math.max(a, Math.min(b, v)), shuffle = a => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/* ---------- the paper: every shape is cut (or torn), grained, edge-lit and laid down with a shadow ---------- */
+let seed = 11; const PR = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, pr = (a, b) => a + PR() * (b - a), pp = a => a[PR() * a.length | 0], D = Math.PI / 180;
+const mk = (w, h) => { const k = document.createElement('canvas'); k.width = Math.ceil(w); k.height = Math.ceil(h); return k; }, LW = 3400, LH = 1300, sc = mk(LW, LH), s = sc.getContext('2d');
+const grain = mk(512, 512); { const q = grain.getContext('2d'), im = q.createImageData(512, 512); for (let i = 0; i < im.data.length; i += 4) { const v = PR() < .5 ? 0 : 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = PR() * (v ? 15 : 9); } q.putImageData(im, 0, 0); for (let i = 0; i < 70; i++) { const x = pr(0, 512), y = pr(0, 512), r = pr(30, 90), k = q.createRadialGradient(x, y, 0, x, y, r), a = PR() < .5 ? '255,255,255' : '60,40,20'; k.addColorStop(0, `rgba(${a},.035)`); k.addColorStop(1, `rgba(${a},0)`); q.fillStyle = k; q.fillRect(x - r, y - r, 2 * r, 2 * r); } for (let i = 0; i < 420; i++) { q.strokeStyle = PR() < .6 ? 'rgba(255,255,255,.2)' : 'rgba(70,45,20,.16)'; q.lineWidth = pr(.5, 1.3); const x = pr(0, 512), y = pr(0, 512); q.beginPath(); q.moveTo(x, y); q.quadraticCurveTo(x + pr(-12, 12), y + pr(-12, 12), x + pr(-20, 20), y + pr(-20, 20)); q.stroke(); } }
+document.documentElement.style.setProperty('--grain', `url(${grain.toDataURL()})`); const grainP = s.createPattern(grain, 'repeat');
+let g, W, H, K = 1, loose = false, m = new DOMMatrix(), PRG = 900; const stack = [], at = (x, y, k, rot, f) => { stack.push(m); m = m.translate(x, y).rotate(rot || 0).scale(k || 1, Math.abs(k || 1)); f(); m = stack.pop(); }, tp = p => { const q = m.transformPoint({ x: p[0], y: p[1] }); return [q.x, q.y]; };
+function rough(p, j, st) { const o = []; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / st)); for (let k = 0; k < n; k++) { const t = k / n; o.push([a[0] + (b[0] - a[0]) * t + pr(-j, j), a[1] + (b[1] - a[1]) * t + pr(-j, j)]); } } return o; }
+const trace = (q, p, dx = 0, dy = 0) => { q.beginPath(); p.forEach((v, i) => i ? q.lineTo(v[0] + dx, v[1] + dy) : q.moveTo(v[0] + dx, v[1] + dy)); q.closePath(); };
+const vl = (q, st) => { for (let i = -PRG; i < PRG; i += st) { q.beginPath(); q.moveTo(i, -900); q.lineTo(i, 900); q.stroke(); } }, hl = (q, st) => { for (let i = -900; i < 900; i += st) { q.beginPath(); q.moveTo(-PRG, i); q.lineTo(PRG, i); q.stroke(); } };
+const PAT = { stripes(q) { q.lineWidth = 7; vl(q, 20); }, hoops(q) { q.lineWidth = 8; hl(q, 22); }, corr(q) { q.lineWidth = 2; vl(q, 8); }, check(q) { q.lineWidth = 6; vl(q, 26); hl(q, 26); }, dots(q) { for (let x = -400; x < 400; x += 20) for (let y = -400; y < 400; y += 20) { q.beginPath(); q.arc(x + (y / 20 % 2 ? 10 : 0), y, 4, 0, 7); q.fill(); } }, news(q) { for (let y = -300; y < 600; y += 9) for (let x = -PRG; x < PRG;) { const w = pr(8, 34); q.fillRect(x, y, w, 2.4); x += w + 5; } }, sand(q) { for (let i = 0; i < PRG * 9; i++) q.fillRect(pr(-PRG, PRG), pr(-300, 600), 2, 2); } };
+function sheet(p, o, text) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [a, b] of p) { x0 = Math.min(x0, a); y0 = Math.min(y0, b); x1 = Math.max(x1, a); y1 = Math.max(y1, b); } x0 = Math.max(0, Math.floor(x0 - 3)); y0 = Math.max(0, Math.floor(y0 - 3)); x1 = Math.min(W, Math.ceil(x1 + 3)); y1 = Math.min(H, Math.ceil(y1 + 3)); const w = x1 - x0, h = y1 - y0; if (w < 1 || h < 1) return;
+  const shape = (fill, dx, dy) => { if (text) { s.save(); s.setTransform(m.a, m.b, m.c, m.d, m.e + dx, m.f + dy); fill ? s.fillText(text, 0, 0) : s.strokeText(text, 0, 0); s.restore(); } else { trace(s, p, dx, dy); fill ? s.fill() : s.stroke(); } };
+  s.globalCompositeOperation = 'source-over'; s.clearRect(x0, y0, w, h); s.fillStyle = o.c; shape(true, 0, 0); s.globalCompositeOperation = 'source-atop';
+  if (o.pat) { s.save(); s.setTransform(m.a, m.b, m.c, m.d, m.e, m.f); s.strokeStyle = s.fillStyle = o.pc || 'rgba(255,255,255,.35)'; PAT[o.pat](s); s.restore(); }
+  const k = s.createLinearGradient(x0, y0, x0 + w * .4, y1); k.addColorStop(0, 'rgba(255,250,225,.16)'); k.addColorStop(1, 'rgba(80,20,60,.08)'); s.fillStyle = k; s.fillRect(x0, y0, w, h);
+  s.save(); s.translate(pr(0, 500) | 0, pr(0, 500) | 0); s.fillStyle = grainP; s.fillRect(x0 - 512, y0 - 512, w + 1024, h + 1024); s.restore();
+  s.lineWidth = 2.4; s.strokeStyle = 'rgba(255,255,255,.5)'; shape(false, .9, .9); s.strokeStyle = 'rgba(50,20,40,.24)'; shape(false, -.9, -.9);
+  const L = (o.lift ?? 5) * K; if (L) { const far = loose ? 6000 : 0; g.save(); if (loose) g.globalCompositeOperation = 'source-atop'; g.shadowColor = 'rgba(45,28,62,.42)'; g.shadowBlur = L * 1.5; g.shadowOffsetX = L * .6 + far; g.shadowOffsetY = L; g.drawImage(sc, x0, y0, w, h, x0 - far, y0, w, h); g.restore(); if (!loose) return; } g.drawImage(sc, x0, y0, w, h, x0, y0, w, h);
+}
+function cut(pts, c, o = {}) { const p = pts.map(tp); if (o.torn) { sheet(rough(p.map(v => [v[0] + pr(-1, 1), v[1] - o.torn * 1.5]), o.torn * .75, 6), { c: '#fbf7ee', lift: o.lift ?? 8 }); sheet(rough(p, o.torn * .8, 5), { ...o, c, lift: 0 }); } else sheet(rough(p, o.j ?? .55, 9), { ...o, c }); }
+const oval = (x, y, rx, ry = rx, n = 30) => Array.from({ length: n }, (_, i) => [x + Math.cos(i / n * 6.2832) * rx, y + Math.sin(i / n * 6.2832) * ry]);
+const box = (x, y, w, h, r = 0) => { if (!r) return [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]; const o = []; for (const [cx, cy, a] of [[x + w - r, y + r, -90], [x + w - r, y + h - r, 0], [x + r, y + h - r, 90], [x + r, y + r, 180]]) for (let i = 0; i <= 5; i++) { const t = (a + i * 18) * D; o.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); } return o; };
+const strip = (x, y, r1, r2, a, b, n = 20) => { const o = []; for (let i = 0; i <= n; i++) { const t = a + (b - a) * i / n; o.push([x + Math.cos(t) * r1, y + Math.sin(t) * r1]); } for (let i = n; i >= 0; i--) { const t = a + (b - a) * i / n; o.push([x + Math.cos(t) * r2, y + Math.sin(t) * r2]); } return o; };
+const scallop = (x, y, r, n) => Array.from({ length: n * 8 }, (_, i) => { const t = i / (n * 8) * 6.2832, k = r * (1 + .13 * Math.abs(Math.sin(t * n / 2))); return [x + Math.cos(t) * k, y + Math.sin(t) * k]; });
+const star = (x, y, r, n = 5, d = .46) => Array.from({ length: n * 2 }, (_, i) => { const a = -Math.PI / 2 + i * Math.PI / n, k = i % 2 ? r * d : r; return [x + Math.cos(a) * k, y + Math.sin(a) * k]; });
+const pin = (x, y) => { cut(oval(x, y, 6.5, 6.5, 14), '#d9a93a', { lift: 2, j: .2 }); cut(oval(x - 1.6, y - 1.8, 2, 2, 8), '#fff0b8', { lift: 0, j: 0 }); };
+function onto(c, fresh, isLoose, k, f) { const was = [g, W, H, m, loose, K]; g = c.getContext('2d'); W = c.width; H = c.height; loose = isLoose; K = k; m = fresh; f(); [g, W, H, m, loose, K] = was; }
+// a loose piece: its own picture plus a soft shadow kept apart, so the light stays put when the piece turns
+function bake(w, h, ox, oy, f, k = 1.4) { const c = mk(w * k, h * k); onto(c, new DOMMatrix().scale(k).translate(ox, oy), true, k, f); const sh = mk((w + 40) * .4, (h + 40) * .4), q = sh.getContext('2d'); q.shadowColor = '#2d1c3e'; q.shadowBlur = 4; q.shadowOffsetX = 4000; q.drawImage(c, 8 - 4000, 8, w * .4, h * .4); return { c, sh, w, h, ox, oy }; }
+const layer = (x, y, w, h, f) => { const c = mk(w, h); onto(c, new DOMMatrix().translate(-x, -y), false, 1, f); return { c, x, y }; };
+
+/* ---------- things to wear ---------- */
+const hatShape = cop => { cut(strip(0, 0, 94, 0, Math.PI, 2 * Math.PI, 26), '#fcc62c', { lift: 6 }); for (const a of [-34, 34]) cut([[a - 7, -3], [a * .72 - 5, -78], [a * .72 + 5, -78], [a + 7, -3]], '#ffdc66', { lift: 2 }); cut([[-11, -2], [-9, -100], [9, -100], [11, -2]], '#ffdc66', { lift: 3 }); if (cop) for (let i = 0; i < 9; i++) cut(box(-94 + i * 21, -28, 20, 15), i % 2 ? '#fffaf0' : '#3a74c4', { lift: 1 }); cut(box(-110, -9, 220, 20, 10), '#f5b51d', { lift: 5 }); if (cop) { cut(box(-17, -134, 34, 36, 7), '#4aa3f0', { lift: 5 }); cut(box(-9, -128, 9, 20, 3), '#d3ecff', { lift: 0 }); } };
+const gloveShape = () => { cut([[-22, 6], [22, 6], [27, 32], [20, 58], [0, 66], [-20, 58], [-26, 34]], '#4aae5b', { lift: 5 }); cut([[18, 16], [36, 8], [42, 24], [24, 40]], '#5cbf6b', { lift: 3 }); cut(box(-20, -10, 40, 18, 5), '#fcc62c', { lift: 4 }); };
+const bootShape = () => { cut([[-24, 0], [24, 0], [26, 38], [58, 46], [64, 66], [-26, 66]], '#9a6238', { lift: 6, pat: 'corr', pc: 'rgba(60,30,5,.16)' }); cut([[30, 40], [56, 45], [63, 65], [28, 65]], '#b9c2cb', { lift: 2 }); cut(box(-30, 62, 98, 11, 3), '#46424e', { lift: 3 }); cut(box(-28, -6, 56, 12, 4), '#fcc62c', { lift: 3 }); };
+const vestShape = () => { for (const k of [-1, 1]) cut([[k * 18, -72], [k * 66, -68], [k * 76, 58], [k * 5, 58]], '#f8812f', { lift: 5 }); for (const k of [-1, 1]) cut([[k * 34, -70], [k * 50, -69], [k * 52, 56], [k * 36, 56]], '#f6f3c4', { lift: 2 }); for (const k of [-1, 1]) cut([[k * 7, 8], [k * 73, 8], [k * 75, 26], [k * 6, 26]], '#fbf8d6', { lift: 2 }); };
+const muffBand = () => cut(strip(0, -4, 107, 97, Math.PI * 1.02, Math.PI * 1.98), '#46424e', { lift: 4 }), muffCups = () => { for (const k of [-1, 1]) { cut(oval(k * 92, 8, 23, 37), '#46424e', { lift: 4 }); cut(oval(k * 98, 8, 18, 30), '#dc4a41', { lift: 4 }); } };
+const goggleShape = () => { cut([[-88, -16], [88, -16], [88, -2], [-88, -2]], '#46424e', { lift: 2 }); for (const k of [-1, 1]) { cut(oval(k * 35, -8, 34), '#f8812f', { lift: 4 }); cut(oval(k * 35, -8, 24), '#e6f6fa', { lift: 1 }); cut([[k * 35 - 14, -26], [k * 35 - 7, -28], [k * 35 - 18, -8], [k * 35 - 22, -11]], '#ffffff', { lift: 0 }); } };
+const whistleShape = () => { cut(box(-24, -14, 74, 24, 4), '#c3ccd5', { lift: 4 }); cut(oval(52, 6, 30), '#c3ccd5', { lift: 4 }); cut(oval(52, 6, 12), '#5b5866', { lift: 0 }); cut(box(14, -14, 18, 8), '#46424e', { lift: 0 }); };
+const ITEMS = {
+  hat: { name: 'hard hat', part: 'head', make: () => at(0, 42, 1, 0, () => hatShape()) }, goggles: { name: 'goggles', part: 'eyes', make: () => at(0, 10, 1.3, 0, goggleShape) }, muffs: { name: 'ear muffs', part: 'ears', make: () => at(0, 36, .95, 0, () => { muffBand(); muffCups(); }) },
+  vest: { name: 'bright vest', part: 'body', make: () => at(0, 8, 1.3, 0, () => { cut([[-52, -62], [-22, -50], [22, -50], [52, -62], [58, 52], [-58, 52]], '#d9651c', { lift: 3 }); vestShape(); }) }, gloves: { name: 'gloves', part: 'hands', make: () => { at(-54, -40, -1.35, 8, gloveShape); at(50, -40, 1.35, -8, gloveShape); } }, boots: { name: 'big boots', part: 'feet', make: () => { at(-74, -44, 1.12, 0, bootShape); at(36, -34, 1.12, 0, bootShape); } },
+};
+const DOTEYE = (x, y, r = 6) => { cut(oval(x, y, r, r, 12), '#2f2b38', { lift: 1, j: .2 }); cut(oval(x + r * .3, y - r * .3, r * .32, r * .32, 8), '#fff', { lift: 0, j: 0 }); };
+const SILLY = {
+  banana: { name: 'banana', make: () => { const moon = (R, y, r, v, a) => [...Array.from({ length: 25 }, (_, i) => { const t = a + (Math.PI - 2 * a) * i / 24; return [Math.cos(t) * R, y + Math.sin(t) * R]; }), ...Array.from({ length: 25 }, (_, i) => { const t = Math.PI - a - (Math.PI - 2 * a) * i / 24; return [Math.cos(t) * r, v + Math.sin(t) * r]; })]; cut(moon(106, -46, 88, -72, .12), '#fbd83c', { lift: 6 }); cut(moon(98, -54, 92, -62, .45), '#fff08a', { lift: 1 }); for (const k of [-1, 1]) cut([[k * 100, -36], [k * 78, -46], [k * 84, -62], [k * 100, -56]], '#7a5230', { lift: 3 }); } },
+  duck: { name: 'rubber duck', make: () => { cut([[-92, -14], [-60, -4], [-20, -14], [40, -6], [66, 22], [50, 62], [0, 78], [-52, 66], [-80, 30]], '#fbd83c', { lift: 6 }); cut([[-46, 12], [6, 10], [-4, 44], [-36, 46]], '#ffe978', { lift: 3 }); cut([[70, -46], [112, -36], [74, -22]], '#f47b30', { lift: 4 }); cut(oval(36, -42, 42), '#fbd83c', { lift: 5 }); DOTEYE(48, -52, 8); } },
+  icecream: { name: 'ice cream', make: () => { cut([[-44, 6], [44, 6], [0, 104]], '#dca45c', { lift: 5, pat: 'check', pc: 'rgba(130,70,20,.28)' }); cut(scallop(0, -10, 48, 9), '#ff9ec4', { lift: 5 }); cut(scallop(0, -54, 38, 8), '#fff3d6', { lift: 5 }); cut(oval(4, -96, 14), '#dc4a41', { lift: 4 }); for (const [x, y, a] of [[-20, -14, 30], [14, 4, -40], [22, -22, 10], [-6, -58, -20], [12, -46, 50]]) at(x, y, 1, a, () => cut(box(-9, -3, 18, 6), pp(['#3a9ad9', '#fcc62c', '#5cbf6b']), { lift: 1 })); } },
+  teddy: { name: 'teddy', make: () => { const c = '#bd8150'; for (const k of [-1, 1]) { cut(oval(k * 34, 84, 26, 18), c, { lift: 4 }); at(k * 46, 26, 1, k * -30, () => cut(oval(0, 10, 15, 32), c, { lift: 4 })); cut(oval(k * 36, -84, 19), c, { lift: 3 }); cut(oval(k * 36, -84, 10), '#f0d3a8', { lift: 1 }); } cut(oval(0, 40, 48, 50), c, { lift: 5 }); cut(oval(0, 46, 27, 32), '#f0d3a8', { lift: 2 }); cut(oval(0, -44, 48, 44), c, { lift: 6 }); cut(oval(0, -28, 20, 15), '#f0d3a8', { lift: 2 }); cut(oval(0, -34, 8, 6), '#46302a', { lift: 1 }); DOTEYE(-18, -52); DOTEYE(18, -52); } },
+  flower: { name: 'flower', make: () => { cut([[-5, 0], [5, 0], [8, 104], [-4, 104]], '#4f9b57', { lift: 4 }); at(4, 66, 1, -30, () => cut(oval(26, 0, 28, 12), '#6db865', { lift: 3 })); for (let i = 0; i < 8; i++) at(0, -32, 1, i * 45, () => cut(oval(0, -40, 17, 28), i % 2 ? '#ff7fb0' : '#ff9ec4', { lift: 3 })); cut(oval(0, -32, 23), '#fcc62c', { lift: 4, pat: 'dots', pc: 'rgba(200,110,0,.4)' }); } },
+  fish: { name: 'fish', make: () => { cut([[-52, 0], [-104, -40], [-92, 0], [-104, 40]], '#2f86c4', { lift: 4 }); cut([[-20, -34], [24, -62], [34, -30]], '#2f86c4', { lift: 3 }); cut(oval(10, 0, 76, 42), '#4cb1e6', { lift: 6 }); for (let i = 0; i < 6; i++) cut(oval(-34 + (i % 3) * 26, -12 + (i / 3 | 0) * 24, 12, 10, 14), '#83cdf2', { lift: 2 }); cut(oval(56, -10, 14), '#fff', { lift: 1 }); DOTEYE(59, -9, 7); cut(strip(80, 14, 14, 9, 2.2, 4), '#2b4f6d', { lift: 0 }); } },
+};
+const itemOf = k => ITEMS[k] || SILLY[k], pics = {}, hot = {}, art = {};
+for (const k of [...Object.keys(ITEMS), ...Object.keys(SILLY)]) { art[k] = bake(260, 240, 130, 120, itemOf(k).make); for (const on of [0, 1]) { const c = mk(300, 340); onto(c, new DOMMatrix(), true, 1, () => { cut(box(4, 4, 292, 332, 26), on ? '#ff9417' : '#fffdf6', { lift: 0 }); cut(box(18, 18, 264, 254, 16), on ? '#fff3c4' : '#d6ecf3', { lift: on ? 4 : 2 }); if (on) cut(box(18, 280, 264, 44, 12), '#fffdf6', { lift: 3 }); }); const q = c.getContext('2d'); q.drawImage(art[k].sh, 20, 26, 270, 252); q.drawImage(art[k].c, 25, 28, 250, 231); (on ? hot : pics)[k] = c.toDataURL(); } }
+
+const starPic = ['#fcc62c', '#efe9dc'].map(c => bake(60, 60, 30, 31, () => cut(star(0, 0, 27), c, { lift: 0 })).c.toDataURL());
+{ // the title in cut-out letters
+  const c = mk(1200, 500); onto(c, new DOMMatrix(), true, 1, () => { const word = (t, y, z, cols) => { s.font = `900 ${z}px "Arial Black","Trebuchet MS",sans-serif`; s.textBaseline = 'alphabetic'; s.lineJoin = 'round'; const w = [...t].map(ch => s.measureText(ch).width), all = w.reduce((a, b) => a + b, 0); let x = 600 - all / 2; [...t].forEach((ch, i) => { if (ch !== ' ') at(x, y + pr(-z * .04, z * .04), 1, pr(-4, 4), () => { const b = [[-6, -z], [w[i] + 6, -z], [w[i] + 6, z * .25], [-6, z * .25]].map(tp); sheet(b, { c: '#fffdf6', lift: 0 }, null); sheet(b, { c: cols[i % cols.length], lift: 3 }, ch); }); x += w[i]; }); }; word('CONSTRUCTION POLICE 2', 100, 76, ['#3a74c4', '#2f86c4']); word('BUILD IT!', 370, 216, ['#f47b30', '#dc4a41', '#4aae5b', '#3a74c4']); }); $('logo').src = c.toDataURL();
+}
+
+/* ---------- puppets ---------- */
+const FOLK = [
+  { name: 'Rosie', skin: '#96633f', top: '#e8609d', pat: 'dots', legs: '#5563b4', hair: '#2f1f1a', style: 'buns' }, { name: 'Bear', skin: '#b57a48', top: '#48b0a2', pat: 'dots', legs: '#b57a48', animal: 'bear', muzzle: '#f0d3a8' },
+  { name: 'Grandpa Joe', skin: '#f3c9a8', top: '#86a953', pat: 'check', legs: '#7a6654', hair: '#f4f1ea', style: 'beard' }, { name: 'Froggy', skin: '#77c456', top: '#f3c437', pat: 'hoops', legs: '#77c456', animal: 'frog' },
+  { name: 'Mei', skin: '#f3d0a8', top: '#9268d2', pat: 'stripes', legs: '#44788f', hair: '#25212b', style: 'bob' }, { name: 'Piggy', skin: '#ffb6c3', top: '#5f9fe2', pat: 'check', legs: '#ffb6c3', animal: 'pig', muzzle: '#ff93a8' },
+  { name: 'Sam', skin: '#dba074', top: '#e85f48', pat: 'hoops', legs: '#42526f', hair: '#bb5830', style: 'curly' }, { name: 'Amir', skin: '#bf8458', top: '#36a9cb', pat: 'stripes', legs: '#5c5047', hair: '#33261f', style: 'short' },
+], RED = '#e8463b', INK = '#2f2b38';
+function headArt(d, w, face, sore) {
+  const h = d.hair, an = d.animal, G = w.goggles;
+  if (an === 'bear') for (const k of [-1, 1]) { cut(oval(k * 62, -66, 31), d.skin); cut(oval(k * 62, -64, 17), '#e9c79b', { lift: 2 }); } if (an === 'pig') for (const k of [-1, 1]) cut([[k * 30, -70], [k * 84, -104], [k * 80, -36]], '#ff93a8', { lift: 4 }); if (an === 'frog') for (const k of [-1, 1]) cut(oval(k * 40, -72, 33), d.skin);
+  if (h) { if (d.style === 'buns') for (const k of [-1, 1]) cut(scallop(k * 82, -62, 33, 8), h); if (d.style === 'bob') cut(box(-104, -92, 208, 176, 60), h); else if (d.style === 'curly') cut(scallop(0, -20, 102, 10), h); else cut(scallop(0, -14, 93, 12), h); }
+  if (!an && !w.muffs) for (const k of [-1, 1]) cut(oval(k * 91, 8, 15, 22), d.skin, { lift: 3 });
+  cut(oval(0, 0, 90, 83, 40), d.skin, { lift: 8 }); for (const k of [-1, 1]) cut(oval(k * 58, 26, 16, 12), '#f58f86', { lift: 0 });
+  if (h && d.style !== 'beard') { if (d.style === 'bob') cut(strip(0, 0, 91, 50, Math.PI * 1.08, Math.PI * 1.92), h, { lift: 3 }); else for (let i = -2; i <= 2; i++) cut([[i * 18 - 13, -80 + Math.abs(i) * 6], [i * 18 + 13, -80 + Math.abs(i) * 6], [i * 21, -46]], h, { lift: 2 }); }
+  if (sore === 'ears') for (const k of [-1, 1]) cut(star(k * 96, 8, 44, 9, .66), RED, { lift: 4 }); if (w.muffs) { muffBand(); muffCups(); } if (G) goggleShape();
+  for (const k of [-1, 1]) { const x = k * 35, y = -8; if (sore === 'eyes') { cut(star(x, y, 36, 10, .75), '#ff9c8f', { lift: 2 }); cut([[x + k * 30, 14], [x + k * 40, 36], [x + k * 30, 46], [x + k * 20, 36]], '#58b8f0', { lift: 3 }); } else if (!G) cut(oval(x, y, 24, 25), '#fffdf8', { lift: 2 });
+    if (face === 'ouch') { cut([[x - k * 15, y - 16], [x + k * 0 - k * 11, y - 20], [x + k * -13 + k * 28, y], [x - k * 11, y + 16], [x - k * 15, y + 12], [x + k * 4, y - 1]].map(([a, b]) => [2 * x - a, b]), INK, { lift: 1, j: .3 }); } else if (face === 'blink') cut(strip(x, y - 6, 17, 12, .3, 2.84), INK, { lift: 0, j: .2 }); else { cut(oval(x + d.gaze, y + 2, 11, 13), INK, { lift: 1 }); cut(oval(x + d.gaze + 4, y - 3, 3.6), '#fff', { lift: 0, j: 0 }); } }
+  const my = d.muzzle ? 41 : 34; if (d.muzzle) { cut(oval(0, 36, 34, 26), d.muzzle, { lift: 3 }); if (an === 'pig') for (const k of [-1, 1]) cut(oval(k * 10, 27, 5, 7), '#b84d68', { lift: 0 }); else cut(oval(0, 26, 12, 8), '#46302a', { lift: 2 }); } else if (an !== 'frog') cut(oval(0, 18, 10, 9), d.skin, { lift: 3 });
+  if (d.style === 'beard') cut([[-82, 20], [-50, 36], [0, 28], [50, 36], [82, 20], [66, 82], [30, 112], [0, 118], [-30, 112], [-66, 82]], h, { lift: 4 });
+  if (d.cop) { cut([[-42, 40], [-22, 28], [0, 35], [22, 28], [42, 40], [20, 46], [0, 42], [-20, 46]], h, { lift: 3 }); at(22, 49, .62, 12, whistleShape); } else { const z = d.style === 'beard' ? 14 : 4; if (face === 'ouch') { cut(oval(0, my + z + 14, 16, 19), '#7a2433', { lift: 1 }); cut(oval(0, my + z + 23, 9, 7), '#f0707e', { lift: 0 }); } else if (face === 'happy') { cut(strip(0, my + z, 27, 0, 0, Math.PI), '#7a2433', { lift: 1 }); cut(oval(0, my + z + 17, 13, 6), '#f0707e', { lift: 0 }); } else cut(strip(0, my + z - 6, an === 'frog' ? 34 : 20, an === 'frog' ? 28 : 14, .3, 2.84), '#46302a', { lift: 0, j: .2 }); }
+  if (w.hat) at(0, -46, 1, 0, () => hatShape(d.cop)); if (sore === 'head') { cut([[-34, -62], [-30, -96], [-8, -118], [18, -114], [34, -92], [36, -62], [0, -54]], '#ff7f70', { lift: 5 }); cut(oval(-8, -98, 9, 6), '#ffc0b5', { lift: 0 }); for (const a of [38, -38]) at(4, -84, 1, a, () => { cut(box(-31, -8, 62, 16, 7), '#f7d9b0', { lift: 3 }); cut(box(-9, -6, 18, 12), '#fff3dd', { lift: 0 }); }); }
+}
+const bits4 = (c) => { const { d, worn: w } = c, sore = c.sore, pc = d.pat === 'hoops' && d.cop ? 'rgba(255,255,255,.1)' : 'rgba(255,255,255,.38)'; c.parts = {
+  upper: bake(60, 100, 30, 14, () => { cut([[-19, -8], [19, -8], [16, 76], [-16, 76]], d.top, { lift: 0, pat: d.pat, pc }); pin(0, 2); }), fore: bake(110, 130, 50, 16, () => { cut([[-15, -8], [15, -8], [13, 42], [-13, 42]], d.skin, { lift: 0 }); if (sore === 'hands') { cut(star(0, 62, 38, 11, .8), RED, { lift: 4 }); for (let i = 0; i < 5; i++) at(0, 62, 1, i * 72 + 10, () => cut([[-4, -20], [4, -20], [0, -50]], '#b9793c', { lift: 2 })); } else if (w.gloves) at(0, 40, 1, 0, gloveShape); else { cut(oval(0, 58, 21, 23), d.skin, { lift: 4 }); cut(oval(18, 50, 8, 13), d.skin, { lift: 3 }); } }),
+  leg: bake(120, 170, 44, 16, () => { cut([[-23, -6], [23, -6], [19, 108], [-19, 108]], d.legs, { lift: 0 }); if (w.boots) at(0, 66, 1, 0, bootShape); else { cut([[-24, 98], [10, 96], [48, 116], [50, 134], [-26, 134]], '#fbf6ea', { lift: 4 }); cut(box(-28, 129, 80, 8, 3), '#5f9fe2', { lift: 2 }); } if (sore === 'feet') { cut(scallop(38, 112, 34, 6), RED, { lift: 5 }); cut(oval(30, 100, 9, 6), '#ffb1a6', { lift: 0 }); } pin(0, 0); }),
+  torso: bake(170, 170, 85, 80, () => { cut([[-62, -68], [62, -68], [72, 74], [-72, 74]], d.top, { lift: 0, pat: d.pat, pc }); if (w.vest) vestShape(); if (sore === 'body') for (const [x, y, r] of [[-30, -20, 28], [26, 4, 34], [-14, 42, 22], [40, 48, 17], [-46, 20, 13]]) cut(scallop(x, y, r, 6), '#7d5533', { lift: 3 }); }) }; c.heads = {}; };
+const face = (c, k) => c.heads[k] ||= bake(270, 340, 135, 210, () => headArt(c.d, c.worn, k, c.sore));
+function person(d, k = .92) { const c = { d: { gaze: 8, ...d }, worn: {}, sore: null, x: 0, y: 832, k, walk: 0, walking: false, hop: 0, tip: 0, happy: 0, shock: 0, toot: 0, giggle: 0, hold: 0 }; bits4(c); return c; }
+function wear(c, ...k) { for (const i of k) c.worn[i] = 1; bits4(c); } function hurt(c, part) { c.sore = part; bits4(c); }
+
+/* ---------- the site, in layers that slide past each other ---------- */
+const hill = (y, amp, f, ph, w = 3200, x0 = -400) => { const o = []; for (let x = x0; x <= x0 + w; x += 16) o.push([x, y - Math.sin(x * f + ph) * amp - Math.sin(x * f * 2.3 + ph) * amp * .3]); o.push([x0 + w, 1300], [x0, 1300]); return o; };
+const tree = (x, y, k, a, b) => at(x, y, k, pr(-2, 2), () => { cut([[-13, 0], [-9, -95], [9, -95], [14, 0]], '#9a6a43', { pat: 'corr', pc: 'rgba(70,35,10,.25)' }); cut(scallop(0, -140, 68, 11), a, { lift: 7 }); cut(scallop(-20, -158, 40, 9), b, { lift: 5 }); cut(scallop(26, -124, 29, 8), b, { lift: 4 }); });
+const coneArt = () => { cut(box(-46, -14, 92, 15, 4), '#5b5866'); cut([[-32, -14], [-7, -108], [7, -108], [32, -14]], '#f47b30', { lift: 6 }); cut([[-23, -48], [-16, -72], [16, -72], [23, -48]], '#fffaf0', { lift: 1 }); }, cone = (x, y, k) => at(x, y, k, 0, coneArt);
+const postArt = (x, y, h) => { for (let i = 0; i < h; i++) cut(box(x - 14, y - (i + 1) * 50, 28, 50), i % 2 ? '#fffaf0' : '#dc4a41'); cut(oval(x, y - h * 50 - 14, 21), '#fcc62c', { lift: 6 }); };
+const GREENS = [['#4f9b57', '#6db865'], ['#3f8c5b', '#5ca96a'], ['#5aa652', '#7cc067']]; PRG = 1700;
+const sky = layer(0, 0, 1600, 900, () => cut(box(-10, -10, 1620, 920), '#a9d9ea', { lift: 0 }));
+const far1 = layer(-400, 380, 2700, 620, () => cut(hill(480, 46, .0052, 1, 2720, -410), '#b9dca0', { torn: 3, lift: 9 }));
+const far2 = layer(-400, 330, 3200, 700, () => { cut(hill(545, 34, .0058, 3.4, 3220, -410), '#93c977', { torn: 3, lift: 10 }); for (let i = 0; i < 15; i++) tree(-330 + i * 215 + pr(-50, 50), pr(592, 612), pr(.8, 1.2), ...pp(GREENS)); });
+const sun = bake(270, 270, 135, 135, () => { for (let i = 0; i < 14; i++) at(0, 0, 1, i * 25.7, () => cut([[0, -112], [13, -78], [-13, -78]], '#f6b73c', { lift: 3 })); }, 1), sunFace = bake(170, 170, 85, 85, () => { cut(oval(0, 0, 72), '#fbd04c'); cut(oval(0, 0, 56), '#fde07a', { lift: 2 }); DOTEYE(-18, -8, 7); DOTEYE(18, -8, 7); cut(strip(0, 4, 24, 18, .4, 2.74), '#c47a1c', { lift: 0 }); }, 1);
+const cloud = bake(310, 150, 155, 90, () => { const o = []; for (const [a, b, r, s0, e] of [[-95, 10, 38, 180, 275], [-40, -18, 52, 200, 320], [40, -12, 46, 230, 350], [100, 14, 32, 240, 380]]) for (let i = 0; i <= 9; i++) { const t = (s0 + (e - s0) * i / 9) * D; o.push([a + Math.cos(t) * r, b + Math.sin(t) * r]); } o.push([110, 44], [-110, 44]); cut(o, '#fff', { torn: 2.2, lift: 0 }); }, 1);
+
+/* ---------- the yard ---------- */
+const site = layer(-450, 440, 2650, 860, () => {
+  for (let x = -430; x < 2150; x += 118) cut(box(x, 540, 11, 120), '#8d99a6', { lift: 3 }); for (const [y, a] of [[556, '#e2574c'], [590, '#fdf8ee']]) for (let x = -450; x < 2150; x += 460) cut(box(x, y + pr(-2, 2), 470, 21), a);
+  cut(hill(660, 5, .01, 2, 2700, -460), '#7fbf62', { torn: 3, lift: 9 });
+  const o = []; for (let i = 0; i < 60; i++) { const t = i / 60 * 6.2832; o.push([800 + Math.cos(t) * 760, 880 + Math.sin(t) * 150]); } cut(o, '#dcab6c', { torn: 3.4, lift: 7, pat: 'sand', pc: 'rgba(120,70,20,.3)' });
+  for (let i = 0; i < 26; i++) { const a = pr(0, 6.28), r = pr(.3, .9); cut(oval(800 + Math.cos(a) * 700 * r, 880 + Math.sin(a) * 130 * r, pr(5, 12), pr(3, 6), 12), pp(['#b98350', '#c99360', '#a5764a']), { lift: 2 }); }
+  cone(-40, 742, .8); cone(1640, 748, .85); for (let r = 0; r < 3; r++) for (let i = 0; i < 4 - r; i++) cut(box(1700 + i * 50 + r * 25, 716 - r * 25, 46, 22, 2), pp(['#cf5a44', '#dc6b50', '#c04f3d']), { lift: 4 });
+  for (let i = 0; i < 34; i++) { const x = pr(-430, 2100), y = pr(1050, 1270); at(x, y, pr(.7, 1.1), 0, () => { for (const a of [-22, 0, 22]) at(0, 0, 1, a, () => cut([[-4, 0], [4, 0], [0, -30]], '#5fa34c', { lift: 2 })); }); }
+});
+const lazy = f => { let v; return () => v ||= f(); };
+const stream = lazy(() => layer(360, 630, 880, 670, () => { const o = [], w = y => 128 + (y - 650) * .42 + Math.sin(y * .03) * 9; for (let y = 650; y <= 1300; y += 14) o.push([800 - w(y), y]); for (let y = 1300; y >= 650; y -= 14) o.push([800 + w(y + 60), y]); cut(o, '#58b3dc', { torn: 3, lift: 3 }); for (let i = 0; i < 26; i++) { const y = 670 + i * 24, x = 800 + pr(-1, 1) * (w(y) - 60); cut([[x - 34, y], [x, y - 7], [x + 34, y], [x, y - 2]], pp(['#8bd0ee', '#c4e9f7']), { lift: 0 }); } for (const [x, y, r] of [[700, 900, 22], [900, 960, 28], [760, 720, 15]]) { cut(oval(x, y, r * 1.3, r), '#a3abb5', { lift: 4 }); } }));
+const pad = lazy(() => layer(400, 740, 800, 220, () => { cut(oval(800, 846, 360, 74, 50), '#a3abb5', { lift: 7 }); cut(oval(800, 838, 320, 60, 50), '#c3c9cf', { lift: 3 }); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.2832; at(800 + Math.cos(a) * 285, 838 + Math.sin(a) * 50, 1, 0, () => cut(oval(0, 0, 15, 8, 14), i % 2 ? '#dc4a41' : '#fcc62c', { lift: 2 })); } }));
+
+/* ---------- tools, each held by a paper glove ---------- */
+const grip = (x, y, r) => at(x, y, 1.15, r, () => { cut([[-24, -30], [22, -30], [28, 0], [22, 28], [-24, 28], [-30, 0]], '#4aae5b', { lift: 5 }); for (let i = 0; i < 4; i++) cut(box(-26, -28 + i * 14, 40, 12, 6), '#5cbf6b', { lift: 2 }); cut(box(22, -22, 20, 44, 5), '#fcc62c', { lift: 4 }); });
+const TOOL = {
+  hammer: bake(330, 160, 50, 110, () => { cut(box(10, -58, 230, 24, 7), '#c98d4e', { lift: 0, pat: 'hoops', pc: 'rgba(110,60,15,.2)' }); cut([[-22, -92], [22, -92], [24, -30], [29, -24], [29, 0], [-29, 0], [-29, -24], [-24, -30]], '#8d99a6', { lift: 5 }); cut(box(-18, -86, 9, 54, 3), '#c3ccd5', { lift: 0 }); cut(box(-31, -14, 62, 15, 4), '#5b5866', { lift: 2 }); grip(212, -46, 0); }),
+  saw: bake(560, 190, 200, 110, () => { const o = [[-186, -46], [190, -82], [190, 0]]; for (let x = 176; x > -186; x -= 15) o.push([x, 0], [x - 7, -11]); cut(o, '#c3ccd5', { lift: 0, j: .2 }); cut([[-150, -44], [180, -74], [180, -66], [-150, -38]], '#eef2f5', { lift: 0 }); cut(box(178, -92, 116, 98, 24), '#dc4a41', { lift: 5 }); cut(box(206, -66, 60, 46, 16), '#a9322b', { lift: 0 }); grip(240, -44, 90); }),
+  drill: bake(260, 250, 60, 235, () => { cut([[-5, -56], [5, -56], [2, 0], [-2, 0]], '#8d99a6', { lift: 0 }); cut([[-14, -84], [14, -84], [9, -54], [-9, -54]], '#5b5866', { lift: 3 }); cut(box(26, -178, 136, 38, 10), '#46424e', { lift: 4 }); cut(box(-38, -206, 76, 124, 14), '#f7bd35', { lift: 6 }); cut(box(-24, -190, 48, 12, 4), '#46424e', { lift: 1 }); cut(box(-24, -168, 48, 12, 4), '#46424e', { lift: 1 }); cut(oval(0, -124, 15), '#dc4a41', { lift: 3 }); grip(126, -160, 0); }),
+  arrow: bake(110, 150, 55, 140, () => { cut([[-26, -128], [26, -128], [26, -66], [50, -66], [0, 0], [-50, -66], [-26, -66]], '#fffaf0', { lift: 0 }); cut([[-16, -118], [16, -118], [16, -56], [31, -56], [0, -15], [-31, -56], [-16, -56]], '#ff3d7a', { lift: 3 }); }),
+  roller: c => bake(260, 200, 80, 50, () => { cut([[62, -5], [84, -5], [84, 50], [16, 74], [16, 112], [4, 112], [4, 64], [72, 40], [72, 6], [62, 6]], '#8d99a6', { lift: 0 }); cut(box(-64, -30, 128, 60, 14), c, { lift: 6 }); cut(box(-56, -22, 112, 10, 5), 'rgba(255,255,255,.5)', { lift: 0 }); cut(box(-4, 98, 28, 46, 7), '#dc4a41', { lift: 4 }); at(10, 122, .8, 90, () => grip(0, 0, 0)); }),
+  nailhead: bake(50, 34, 25, 17, () => { cut(oval(0, 0, 18, 10, 18), '#8d99a6', { lift: 0 }); cut(oval(-3, -3, 9, 4, 12), '#dfe5ea', { lift: 0 }); }), screwhead: bake(56, 56, 28, 28, () => { cut(oval(0, 0, 19, 19, 20), '#d9a93a', { lift: 0 }); cut(box(-14, -3, 28, 6), '#7a5a16', { lift: 0 }); cut(box(-3, -14, 6, 28), '#7a5a16', { lift: 0 }); }),
+};
+const PROP = {
+  puffs: [0, 1, 2].map(i => bake(130, 130, 65, 65, () => cut(scallop(0, 0, 50, 7 + i), ['#fdf6e6', '#e8ddc8', '#ffffff'][i], { torn: 1.8, lift: 0 }), 1)), star: bake(50, 50, 25, 25, () => cut(star(0, 0, 22), '#fcc62c', { lift: 0 })), rays: bake(140, 80, 70, 70, () => { for (const [x, y, r] of [[-46, -14, -60], [-22, -38, -25], [22, -38, 25], [46, -14, 60]]) at(x, y, 1, r, () => cut([[-5, 8], [0, -20], [5, 8]], '#3f9ff2', { lift: 0 })); }),
+  bang: bake(190, 190, 95, 95, () => { cut(star(0, 0, 86, 11, .62), '#fcc62c', { lift: 0 }); cut(star(0, 0, 50, 11, .62), '#fffaf0', { lift: 2 }); }, 1),
+};
+const WOOD = '#dba868', WOOD2 = '#c48d4c', GR = 'rgba(110,60,15,.15)', wd = (p, c, o = {}) => cut(p, c || WOOD, { pat: 'hoops', pc: c ? 'rgba(255,255,255,.13)' : GR, ...o });
+const trestle = bake(170, 200, 85, 180, () => { cut([[-52, 0], [-34, 0], [-6, -140], [-22, -140]], WOOD2, { lift: 0 }); cut([[52, 0], [34, 0], [6, -140], [22, -140]], WOOD2, { lift: 4 }); cut(box(-34, -68, 68, 15), '#b27a3f', { lift: 3 }); cut(box(-62, -158, 124, 26, 4), '#c98d4e', { lift: 5 }); });
+const boardL = bake(520, 100, 450, 50, () => { cut(box(-440, -34, 440, 68), WOOD, { lift: 0, pat: 'hoops', pc: GR, j: .2 }); for (const [x, y] of [[-320, -8], [-130, 12]]) { cut(oval(x, y, 20, 10), '#b98047', { lift: 0 }); cut(oval(x, y, 10, 5), '#9a6536', { lift: 0 }); } }), boardR = bake(280, 100, 20, 50, () => { cut(box(0, -34, 190, 68), WOOD, { lift: 0, pat: 'hoops', pc: GR, j: .2 }); cut(oval(110, 6, 18, 9), '#b98047', { lift: 0 }); });
+const PAINTS = [['Red', '#e2574c', '#f6c944'], ['Blue', '#3f8fd6', '#f58a3c'], ['Green', '#55b567', '#8f62c9'], ['Pink', '#f583ae', '#3fb3b0']];
+const pot = c => () => { cut(strip(0, -34, 82, 74, Math.PI * 1.02, Math.PI * 1.98), '#5b5866', { lift: 3 }); cut([[-76, -40], [76, -40], [66, 84], [-66, 84]], '#c3ccd5', { lift: 5 }); cut([[-72, 0], [72, 0], [68, 54], [-68, 54]], c, { lift: 2 }); cut(oval(0, -40, 80, 22), '#e4e9ed', { lift: 4 }); cut(oval(0, -40, 68, 16), c, { lift: 0 }); cut([[30, -34], [56, -38], [54, 20], [46, 30], [38, 18]], c, { lift: 2 }); };
+const STICK = [() => cut(star(0, 0, 36), '#fcc62c', { lift: 0 }), () => cut([[0, 34], [-34, -2], [-33, -20], [-18, -30], [0, -16], [18, -30], [33, -20], [34, -2]], '#ff5f8f', { lift: 0 }), () => { for (let i = 0; i < 6; i++) at(0, 0, 1, i * 60, () => cut(oval(0, -21, 11, 16), '#fffaf0', { lift: 1 })); cut(oval(0, 0, 11), '#fcc62c', { lift: 1 }); }, () => { cut(oval(0, 0, 33), '#fbd83c', { lift: 0 }); DOTEYE(-11, -8, 5); DOTEYE(11, -8, 5); cut(strip(0, 2, 19, 14, .3, 2.84), INK, { lift: 0 }); }, () => { cut(oval(0, 10, 19, 16), '#8c5a34', { lift: 0 }); for (const [x, y] of [[-24, -6], [-9, -20], [9, -20], [24, -6]]) cut(oval(x, y, 8, 10), '#8c5a34', { lift: 0 }); }, () => { for (const [r, c] of [[36, '#dc4a41'], [28, '#fcc62c'], [20, '#5cbf6b'], [12, '#3a9ad9']]) cut(strip(0, 14, r, r - 8, Math.PI, 2 * Math.PI, 14), c, { lift: 0 }); }].map(f => bake(90, 90, 45, 45, f));
+const digit = [1, 2, 3, 4, 5].map(n => bake(220, 280, 110, 220, () => { s.font = '900 240px "Arial Black","Trebuchet MS",sans-serif'; s.textBaseline = 'alphabetic'; s.lineJoin = 'round'; const w = s.measureText('' + n).width; at(-w / 2, 0, 1, 0, () => sheet([[-6, -210], [w + 6, -210], [w + 6, 40], [-6, 40]].map(tp), { c: '#dc4a41', lift: 0 }, '' + n)); }, 1));
+
+/* ---------- animals and other passers-by ---------- */
+// a different dog moves in every time: coat, ears, legs, length and tail all vary
+const DOGS = [
+  { name: 'Biscuit', fur: '#c98a4f', ear: '#a96b36', muz: '#f3dcb6', patch: '#f3dcb6', ears: 'flop', tail: 'plume', leg: 1, len: 1 }, { name: 'Pepper', fur: '#fbf7ee', ear: '#3b3742', muz: '#fffdf6', spots: '#3b3742', ears: 'flop', tail: 'thin', leg: 1.12, len: .95, collar: '#dc4a41' },
+  { name: 'Noodle', fur: '#a9552f', ear: '#7f3c20', muz: '#dc9a62', ears: 'long', tail: 'thin', leg: .55, len: 1.62, long: true, collar: '#3a9ad9' }, { name: 'Waffles', fur: '#ee9d4b', ear: '#ee9d4b', muz: '#fffaf0', blaze: '#fffaf0', ears: 'point', tail: 'puff', leg: .55, len: 1.05, collar: '#5cbf6b' },
+  { name: 'Moose', fur: '#8b93a3', ear: '#6d7586', muz: '#a9b0bd', ears: 'fold', tail: 'thin', leg: 1.45, len: 1, collar: '#fcc62c' }, { name: 'Cupcake', fur: '#f7ddd2', ear: '#f2c6b8', muz: '#fff1ea', ears: 'pom', tail: 'puff', leg: 1.05, len: .85, curly: true, collar: '#ff5f8f' },
+  { name: 'Socks', fur: '#5d6678', ear: '#5d6678', muz: '#fffdf6', mask: '#fffdf6', ears: 'point', tail: 'plume', leg: 1, len: 1, eyes: '#7cc4ec' }, { name: 'Mop', fur: '#d9d5cc', ear: '#8f9099', muz: '#f7f4ec', ears: 'flop', tail: 'puff', leg: .8, len: 1, curly: true, fringe: '#f7f4ec' },
+];
+const bakeDog = d => d.art ||= {
+  head: bake(300, 290, 150, 150, () => {
+    if (d.ears === 'point') for (const k of [-1, 1]) { cut([[k * 22, -58], [k * 66, -136], [k * 84, -26]], d.ear, { lift: 3 }); cut([[k * 40, -66], [k * 64, -112], [k * 72, -44]], '#f4b9ae', { lift: 1 }); }
+    if (d.ears === 'pom') cut(scallop(0, -78, 44, 9), d.ear, { lift: 3 });
+    cut(scallop(0, 0, d.curly ? 82 : 80, d.curly ? 15 : 12), d.fur, { lift: 4 });
+    if (d.mask) cut([[0, -34], [-30, -58], [-62, -34], [-66, 20], [-34, 62], [34, 62], [66, 20], [62, -34], [30, -58]], d.mask, { lift: 1 }); if (d.blaze) cut([[-9, -76], [9, -76], [22, 20], [-22, 20]], d.blaze, { lift: 1 });
+    if (d.ears === 'flop') for (const k of [-1, 1]) cut([[k * 52, -62], [k * 92, -56], [k * 116, 24], [k * 92, 62], [k * 68, 26]], d.ear, { lift: 6 }); if (d.ears === 'long') for (const k of [-1, 1]) cut([[k * 50, -58], [k * 86, -58], [k * 122, 50], [k * 112, 104], [k * 84, 106], [k * 70, 40]], d.ear, { lift: 6 });
+    if (d.ears === 'fold') for (const k of [-1, 1]) { cut([[k * 34, -64], [k * 62, -104], [k * 86, -40]], d.fur, { lift: 3 }); cut([[k * 50, -92], [k * 66, -106], [k * 118, -62], [k * 100, -44]], d.ear, { lift: 5 }); } if (d.ears === 'pom') for (const k of [-1, 1]) cut(scallop(k * 86, 14, 38, 9), d.ear, { lift: 6 });
+    if (d.patch) cut(oval(-32, -20, 30, 32), d.patch, { lift: 1 }); if (d.spots) for (const [x, y, r] of [[-44, -44, 13], [22, -58, 10], [54, 6, 9], [-58, 12, 8], [34, -20, 26]]) cut(oval(x, y, r, r * .9, 16), d.spots, { lift: 0 });
+    cut(oval(0, 32, 46, 34), d.muz, { lift: 4 }); cut([[-14, 48], [16, 48], [20, 86], [4, 98], [-12, 86]], '#ff7f94', { lift: 3 }); cut(strip(-20, 34, 21, 15, .1, 2.6), '#46302a', { lift: 0 }); cut(strip(20, 34, 21, 15, .5, 3), '#46302a', { lift: 0 }); cut(oval(0, 10, 21, 15), '#2f2b38', { lift: 3 }); cut(oval(-6, 5, 6, 3), '#8b8794', { lift: 0 });
+    for (const k of [-1, 1]) { if (d.eyes || d.spots) cut(oval(k * 30, -22, 17), d.eyes || '#fffdf6', { lift: 1 }); DOTEYE(k * 30, -22, d.eyes ? 9 : 12); } if (d.fringe) for (let i = -3; i <= 3; i++) cut([[i * 19 - 14, -82 + Math.abs(i) * 7], [i * 19 + 14, -82 + Math.abs(i) * 7], [i * 23 + 7, -14 - Math.abs(i) * 2], [i * 23 - 7, -10]], d.fringe, { lift: 3 });
+  }),
+  body: bake(400 * d.len + 40, 240, 200 * d.len + 20, 140, () => { const n = d.curly ? 15 : 11; cut(Array.from({ length: 120 }, (_, i) => { const t = i / 120 * 6.2832, k = 1 + (d.curly ? .1 : .05) * Math.abs(Math.sin(t * n)); return [Math.cos(t) * 165 * d.len * k, Math.sin(t) * 78 * k]; }), d.fur, { lift: 0 }); if (d.spots) for (const [x, y, r] of [[-90, -30, 18], [-30, 20, 14], [20, -40, 20], [76, 6, 17], [112, -28, 11], [-116, 16, 11], [40, 40, 12]]) cut(oval(x, y, r, r * .85, 16), d.spots, { lift: 0 }); else if (d.patch || d.long) cut(oval(50 * d.len, -24, 52 * d.len, 32), d.ear, { lift: 1 }); if (d.collar) cut([[-128 * d.len, -56], [-110 * d.len, -66], [-104 * d.len, 58], [-122 * d.len, 52]], d.collar, { lift: 3 }); }),
+  leg: bake(90, 110 * d.leg + 50, 45, 20, () => { const h = 78 * d.leg; cut([[-20, -10], [20, -10], [17, h], [-17, h]], d.fur, { lift: 0 }); if (d.curly) cut(scallop(0, h - 12, 25, 8), d.fur, { lift: 3 }); cut(oval(-5, 96 * d.leg - 8, 28, 15), d.muz, { lift: 3 }); }),
+  tail: bake(150, 170, 24, 150, () => { if (d.tail === 'puff') cut(scallop(26, -34, 30, 8), d.fur, { lift: 0 }); else if (d.tail === 'thin') cut([[-9, 2], [9, 6], [40, -40], [84, -120], [76, -126], [28, -56]], d.fur, { lift: 0 }); else { cut([[-14, 0], [14, 6], [52, -36], [86, -104], [96, -132], [72, -124], [34, -84], [2, -42]], d.fur, { lift: 0 }); cut([[70, -92], [88, -106], [98, -136], [70, -124]], d.muz, { lift: 1 }); } }),
+};
+let pack = [], pup = DOGS[0]; const nextDog = () => { if (!pack.length) { pack = shuffle(DOGS); if (pack[pack.length - 1] === pup) pack.reverse(); } return pup = pack.pop(); };
+const snail = bake(240, 170, 120, 150, () => { cut([[-96, 0], [-84, -16], [40, -20], [62, -70], [88, -80], [104, -62], [92, -20], [78, 0]], '#e9c08e', { lift: 0 }); for (const x of [74, 96]) { cut([[x - 3, -74], [x + 3, -74], [x + 7, -112], [x + 1, -112]], '#e9c08e', { lift: 2 }); DOTEYE(x + 4, -114, 7); } cut(oval(-10, -62, 58, 52), '#c667a8', { lift: 6 }); for (const r of [42, 24]) cut(strip(-10, -62, r, r - 8, -1, 4.4), '#f0a7d8', { lift: 1 }); cut(strip(84, -46, 12, 8, .3, 2.4), '#7a4b32', { lift: 0 }); });
+const cheese = bake(190, 150, 95, 75, () => { cut([[-82, 10], [70, -50], [80, 10]], '#ffe27a', { lift: 0 }); cut([[-82, 10], [80, 10], [80, 58], [-82, 58]], '#f9c53d', { lift: 3 }); for (const [x, y, r] of [[-40, 34, 11], [6, 28, 9], [46, 40, 13]]) cut(oval(x, y, r), '#dc9f22', { lift: 0 }); }), brolly = bake(420, 330, 210, 210, () => { for (const x of [-180, -62, 62, 180]) cut([[x - 1.5, -20], [x + 1.5, -20], [x * .3 + 1.5, 110], [x * .3 - 1.5, 110]], '#5b5866', { lift: 0 }); for (let i = 0; i < 6; i++) cut([i / 3 - 1, i / 3 - 2 / 3].flatMap((e, n) => { const l = Array.from({ length: 11 }, (_, j) => { const t = j / 10 * Math.PI / 2; return [Math.sin(t) * 196 * e, -16 - Math.cos(t) * 176]; }); return n ? l.reverse() : l; }), i % 2 ? '#fffaf0' : '#dc4a41', { lift: 2 }); });
+const flames = [0, 1].map(i => bake(160, 240, 80, 20, () => { cut([[-46, -6], [46, -6], [56, 60], [24, 120], [i ? 14 : -10, 206], [-24, 120], [-56, 60]], '#f47b30', { lift: 0 }); cut([[-28, -4], [28, -4], [32, 46], [i ? 6 : -4, 130], [-32, 46]], '#fcc62c', { lift: 2 }); cut([[-13, -2], [13, -2], [i ? 2 : -2, 66]], '#fffaf0', { lift: 0 }); }));
+
+/* ---------- the three things to build: pieces are drawn round (0,0), the middle of the bottom edge ---------- */
+const KEN = {
+  back: { b: [-210, -420, 420, 420], f: () => { cut(box(-196, -262, 392, 250), '#5a3a2a', { lift: 0 }); } }, floor: { b: [-250, -44, 500, 60], f: (c, d) => wd(box(-236, -28, 472, 32, 3), d || WOOD2) },
+  left: { b: [-230, -290, 170, 280], f: c => { for (let i = 0; i < 3; i++) wd(box(-212 + i * 46, -272 + i % 2 * 3, 45, 246), c, { lift: 1 }); } }, right: { b: [60, -290, 170, 280], f: c => { for (let i = 0; i < 3; i++) wd(box(75 + i * 46, -272 + i % 2 * 3, 45, 246), c, { lift: 1 }); } },
+  gable: { b: [-240, -440, 480, 270], f: (c, d) => { const o = [[-214, -268], [0, -420], [214, -268], [214, -238], [86, -238]]; for (let i = 0; i <= 10; i++) { const t = i / 10 * Math.PI; o.push([Math.cos(t) * 74, -190 - Math.sin(t) * 24]); } o.push([-86, -238], [-214, -238]); wd(o, c, { lift: 0 }); cut(box(-58, -300, 116, 42, 6), '#fffaf0', { lift: 3 }); at(0, -280, .8, 0, () => { for (const k of [-1, 1]) for (const y of [-9, 9]) cut(oval(k * 36, y, 12), '#fffaf0', { lift: 0 }); cut(box(-36, -7, 72, 14, 4), d || '#c48d4c', { lift: 1 }); for (const k of [-1, 1]) for (const y of [-7, 7]) cut(oval(k * 36, y, 10), d || '#c48d4c', { lift: 0 }); }); } },
+  roofL: { b: [-300, -480, 320, 260], f: (c, d) => wd([[-282, -248], [-262, -222], [4, -414], [4, -452]], d || WOOD2, { lift: 0, pat: null }) }, roofR: { b: [-20, -480, 320, 260], f: (c, d) => wd([[282, -248], [262, -222], [-4, -414], [-4, -452]], d || WOOD2, { lift: 0, pat: null }) },
+};
+const BRI = { rail: { b: [-270, -262, 540, 190], f: (c, d) => { wd(box(-256, -246, 512, 30, 6), c, { lift: 0 }); wd(box(-246, -170, 492, 20, 4), c, { lift: 0 }); } }, postL: { b: [-270, -290, 80, 250], f: (c, d) => { wd(box(-250, -262, 36, 206, 3), d || WOOD2, { lift: 0 }); cut(oval(-232, -266, 21), d || '#c48d4c', { lift: 3 }); } }, postR: { b: [190, -290, 80, 250], f: (c, d) => { wd(box(214, -262, 36, 206, 3), d || WOOD2, { lift: 0 }); cut(oval(232, -266, 21), d || '#c48d4c', { lift: 3 }); } } };
+for (let i = 0; i < 5; i++) BRI['p' + i] = { kind: 'plank', b: [-262 + i * 104, -82, 112, 120], f: c => { wd(box(-256 + i * 104, -72, 98, 78, 3), c, { lift: 0, pat: 'corr' }); wd(box(-256 + i * 104, 6, 98, 20, 3), WOOD2, { lift: 1, pat: null }); } };
+const mt = (p, c, o = {}) => cut(p, c || '#c3ccd5', { pat: 'corr', pc: c ? 'rgba(255,255,255,.12)' : 'rgba(80,90,110,.1)', ...o });
+const ROC = {
+  bell: { b: [-90, -90, 180, 90], f: () => { cut([[-44, -74], [44, -74], [68, -16], [-68, -16]], '#5b5866', { lift: 0 }); cut(box(-52, -76, 104, 14, 4), '#8d99a6', { lift: 3 }); } }, finL: { b: [-240, -250, 170, 240], f: (c, d) => mt([[-86, -224], [-86, -84], [-150, -22], [-206, -22], [-190, -110]], d || '#aab4be', { lift: 0 }) }, finR: { b: [70, -250, 170, 240], f: (c, d) => mt([[86, -224], [86, -84], [150, -22], [206, -22], [190, -110]], d || '#aab4be', { lift: 0 }) },
+  lower: { b: [-115, -225, 230, 170], f: c => { mt([[-98, -210], [98, -210], [92, -70], [-92, -70]], c, { lift: 0 }); } }, upper: { b: [-115, -385, 230, 190], f: c => { mt([[-88, -370], [88, -370], [98, -206], [-98, -206]], c, { lift: 0 }); cut(oval(0, -290, 58), '#fffaf0', { lift: 4 }); cut(oval(0, -290, 46), '#bfe3ef', { lift: 0 }); cut([[-26, -308], [-14, -322], [-4, -318], [-24, -296]], '#ffffff', { lift: 0 }); } },
+  nose: { b: [-110, -520, 220, 175], f: (c, d) => { const o = [[-92, -366]]; for (let i = 0; i <= 12; i++) { const t = i / 12, k = Math.sin(t * Math.PI); o.push([-92 + 184 * t, -366 - Math.pow(k, .8) * 126]); } o.push([92, -366]); cut(o, d || '#aab4be', { lift: 0 }); cut(box(-96, -374, 192, 14, 5), '#8d99a6', { lift: 3 }); cut(oval(0, -498, 13), '#fcc62c', { lift: 3 }); } },
+};
+const JOBS = {
+  kennel: { name: 'Dog house', parts: KEN, who: 2, visitor: 6, gear: ['goggles', 'gloves'], get hello() { return nextDog().name + " needs a new house. Let's build it!"; }, floor: null },
+  bridge: { name: 'Duck bridge', parts: BRI, who: 5, visitor: 1, gear: ['goggles', 'muffs'], hello: "The ducks can't get across. Let's build a bridge!", floor: stream },
+  rocket: { name: 'Rocket', parts: ROC, who: 0, visitor: 7, gear: ['boots', 'muffs'], hello: "Rosie wants to visit the moon. Let's build a rocket!", floor: pad },
+};
+for (const j of Object.values(JOBS)) for (const [id, p] of Object.entries(j.parts)) { p.id = id; p.cx = p.b[0] + p.b[2] / 2; p.cy = p.b[1] + p.b[3] / 2; }
+const artOf = (p, c, d) => bake(p.b[2], p.b[3], -p.b[0], -p.b[1], () => p.f(c, d), 1.3), BW = 680, BH = 590, BX = 340, BY = 540, BK = 1.3;
+const shade = o => { const sh = mk((o.w + 40) * .4, (o.h + 40) * .4), q = sh.getContext('2d'); q.shadowColor = '#2d1c3e'; q.shadowBlur = 4; q.shadowOffsetX = 4000; q.drawImage(o.c, 8 - 4000, 8, o.w * .4, o.h * .4); o.sh = sh; return o; };
+// the whole thing flattened to one picture, bare or painted
+function flat(job, c, d, nails) { const k = mk(BW * BK, BH * BK), q = k.getContext('2d'); q.scale(BK, BK); q.translate(BX, BY); for (const p of Object.values(job.parts)) { seed = 4242; const a = artOf(p, c, d); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = .42; q.drawImage(a.sh, -a.ox - 15, -a.oy - 12, a.w + 40, a.h + 40); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; q.drawImage(a.c, -a.ox, -a.oy, a.w, a.h); } for (const n of nails || []) { const h = TOOL[n.k]; q.drawImage(h.c, n.x - h.ox, n.y - h.oy, h.w, h.h); } return { c: k, w: BW, h: BH, ox: BX, oy: BY }; }
+const cardPics = (draw, name) => [0, 1].map(on => { const c = mk(300, 340); onto(c, new DOMMatrix(), true, 1, () => { cut(box(4, 4, 292, 332, 26), on ? '#ff9417' : '#fffdf6', { lift: 0 }); cut(box(18, 18, 264, 254, 16), on ? '#fff3c4' : '#d6ecf3', { lift: on ? 4 : 2 }); if (on) cut(box(18, 280, 264, 44, 12), '#fffdf6', { lift: 3 }); }); draw(c.getContext('2d')); return c.toDataURL(); });
+const CARD = {}; for (const k of Object.keys(pics)) CARD[k] = { name: itemOf(k).name, img: [pics[k], hot[k]] };
+Object.entries(JOBS).forEach(([id, j], i) => { const f = flat(j, PAINTS[i][1], PAINTS[i][2]); CARD[id] = { name: j.name, img: cardPics(q => q.drawImage(f.c, 24, id === 'bridge' ? -10 : 30, 252, 252 * BH / BW)) }; });
+PAINTS.forEach(([n, c]) => { const a = bake(200, 260, 100, 130, pot(c)); CARD[n] = { name: n, img: cardPics(q => q.drawImage(a.c, 60, 28, 180, 234)) }; });
+
+const cv = $('c'), X = cv.getContext('2d'); let vw = 0, vh = 0, dpr = 1, S = 1, time = 0; const GY = 832, land = () => vw >= vh, base = z => (land() ? Math.min(vw / 1600, vh / 900) : vw / 1000) * z;
+const cam = { x: 800, z: 1 }, camTo = { ...cam }, hatLoose = bake(240, 180, 120, 150, () => hatShape());
+const bits = Array.from({ length: 240 }, () => ({ x: 0, y: 0, u: 0, v: 0, t: 0, s: 0, c: '#fff' })); let bi = 0;
+function puff(x, y, n, c, up = 420) { for (let i = 0; i < n; i++) Object.assign(bits[bi = (bi + 1) % 240], { x, y, u: rnd(-330, 330), v: -rnd(.3, 1.3) * up, t: rnd(.7, 1.4) * (up > 500 ? 2.2 : 1), s: rnd(9, 19), c: c || pick(['#ff6f61', '#fcc62c', '#4cb1e6', '#5cbf6b', '#b07be0', '#ff7fb0']) }); }
+function put(sp, lift = 1) { const t = X.getTransform(), a = X.globalAlpha; if (lift) { X.setTransform(t.a, t.b, t.c, t.d, t.e + 5 * lift * S, t.f + 9 * lift * S); X.globalAlpha = a * .42; X.drawImage(sp.sh, -sp.ox - 20, -sp.oy - 20, sp.w + 40, sp.h + 40); X.setTransform(t); X.globalAlpha = a; } X.drawImage(sp.c, -sp.ox, -sp.oy, sp.w, sp.h); }
+function place(x, y, r, k, f) { X.save(); X.translate(x, y); if (r) X.rotate(r * D); if (k !== 1) X.scale(k, Math.abs(k)); f(); X.restore(); }
+const SPOT = { head: [0, -455], eyes: [0, -346], ears: [105, -330], body: [0, -190], hands: [105, -150], feet: [42, -32] }, AT = { head: [-104, -440], eyes: [-104, -346], ears: [-128, -330], body: [-92, -190], hands: [-100, -140], feet: [-74, -34] };
+function puppet(c) {
+  const P = c.parts, w = c.walking ? Math.sin(c.walk) : 0, n = c.d.name.length, sore = c.sore, joy = c.happy > 0, up = sore === 'head' || sore === 'eyes' || sore === 'ears';
+  const hop = c.hop + (joy ? Math.abs(Math.sin(time * 7 + n)) * 38 : 0) + (c.walking ? Math.abs(w) * 9 : 0) + (c.shock > 0 ? Math.abs(Math.sin(c.shock * 9)) * 30 : 0);
+  X.save(); X.fillStyle = 'rgba(60,35,60,.18)'; X.beginPath(); X.ellipse(c.x + 16 * c.k, c.y + 4, 112 * c.k * (1 - hop / 400), 13 * c.k, 0, 0, 7); X.fill(); X.restore();
+  let L = [15 + w * 27, -13], R = [-15 + w * 27, -13]; const j = Math.sin(time * 12);
+  if (joy) { L = [150 + j * 13, 12]; R = [-150 + j * 13, -12]; } else if (up) { L = [116, 86 + j * 4]; R = [-116, -86 - j * 4]; } else if (sore === 'hands') { const q = Math.sin(time * 26) * 9; L = [48, 100 + q]; R = [-48, -100 + q]; } else if (c.hold) { L = [15 + 14 * c.hold, -13 - 45 * c.hold]; R = [-15 - 14 * c.hold, -13 + 60 * c.hold]; }
+  if (c === cop && !joy) { if (c.toot > 0) { L = [118, 32]; R = [-116, -86]; } }
+  const arm = (x, [a, b]) => place(x, -242, a, 1, () => { place(0, 68, b, 1, () => put(P.fore, .6)); put(P.upper, .6); });
+  place(c.x, c.y - hop, c.tip + w * 1.6 + Math.sin(c.giggle * 30) * 3, c.k, () => {
+    arm(-60, L); place(-31, -132, w * 23, 1, () => put(P.leg, .6)); place(31, -132, sore === 'feet' ? -34 + Math.sin(time * 9) * 7 : -w * 23, 1, () => put(P.leg, .6)); place(0, -194, 0, 1, () => put(P.torso, .8)); arm(60, R);
+    place(0, -338 + Math.sin(time * 2.2 + n) * 2.5 + Math.abs(w) * 4, (sore ? Math.sin(time * 5) * 5 : Math.sin(time * 1.3 + n) * 1.6) + w * 2, 1, () => {
+      const orbit = back => { if (sore) for (let i = 0; i < 5; i++) { const a = time * 3 + i * 1.257; if ((Math.sin(a) < 0) === back) place(Math.cos(a) * 122, -142 + Math.sin(a) * 24, a * 40, .9, () => put(PROP.star, .5)); } }; orbit(true);
+      const blink = (time + n * .7) % 3.4 < .13; put(face(c, sore || c.shock > 0 ? 'ouch' : joy || c.giggle > 0 ? 'happy' : blink ? 'blink' : 'ok'), 1); orbit(false); if (c === cop && Math.sin(time * 8) > 0) place(0, -196, 0, 1, () => put(PROP.rays, 0)); });
+    if (c.drop != null) place(0, -338 - 46 + c.drop, 0, 1, () => put(hatLoose, 1)); if (c.extra) { const [x, y] = SPOT[c.extra.part]; place(x, y, Math.sin(time * 9) * 8, c.extra.k, () => put(art[c.extra.item], 1.4)); }
+  });
+}
+/* ---------- on stage ---------- */
+const OX = 800, OY = 832, view = { s: 1, ty: 0 }, seenHalf = () => vw / 2 / base(cam.z);
+const cop = person({ name: 'Constable Cone', skin: '#f0bd94', top: '#34549f', pat: 'hoops', legs: '#2c3a68', hair: '#6d4427', gaze: 8, cop: true });
+let job = null, made = null, who = null, guest = null, walkers = [], cur = null, trophies = [], behind = null, front = null, pops = [], armed = null, fire = 0, fireT = 0, lookUp = 0;
+const newMade = () => ({ on: new Set(), art: {}, nails: [], vis: null, x: 0, y: 0, r: 0 });
+function setCast() { const l = land(); cop.x = l ? 318 : 505; cop.k = l ? .9 : .66; cop.y = l ? 822 : 772; if (who) { who.x = l ? 1342 : 1098; who.k = l ? .86 : .62; who.y = l ? 818 : 772; } camTo.x = 800; camTo.z = l ? 1.16 : 1.28; }
+const pop = (n, x, y, r) => pops.push({ n, x, y, r, t: 0 }), at0 = (x, y) => [OX + x, OY + y];
+function drawMade() {
+  if (!made) return; place(OX + made.x, OY + made.y, made.r, 1, () => {
+    if (made.vis) { put(made.vis, 1); return; }
+    for (const p of Object.values(job.parts)) if (made.on.has(p.id)) put(made.art[p.id], .7);
+    for (const n of made.nails) drawNail(n);
+  });
+}
+// nails and screws stand up out of the wood and sink as you work
+function nail0(n) { const L = 58 * (1 - n.d), w = n.wob ? Math.sin(n.wob * 40) * n.wob * 16 : 0; place(n.x, n.y, w + (n.d < 1 ? n.lean : 0) * (1 - n.d), 1, () => { if (n.d < 1) { X.fillStyle = 'rgba(45,28,62,.22)'; X.beginPath(); X.moveTo(-3, 0); X.lineTo(4, 0); X.lineTo(22 * (1 - n.d) + 4, L * .35 + 2); X.lineTo(22 * (1 - n.d) - 4, L * .35 + 2); X.fill(); X.fillStyle = n.k === 'screwhead' ? '#b98c22' : '#8d99a6'; X.fillRect(-4, -L, 8, L); X.fillStyle = 'rgba(255,255,255,.45)'; X.fillRect(-3, -L, 2.5, L); if (n.k === 'screwhead') { X.fillStyle = '#7a5a16'; for (let y = 6; y < L; y += 9) X.fillRect(-6, -y + (n.d * 200 % 9), 12, 3); } } place(0, -L, 0, 1, () => { if (n.k === 'screwhead') { X.scale(1, .55 + .45 * n.d); X.rotate(n.d * 14); } put(TOOL[n.k], .3); }); }); }
+const drawNail = (old => n => { const t = n.d; if (t >= 1) { place(n.x, n.y, 0, 1, () => { if (n.k === 'screwhead') X.rotate(n.spin || 0); put(TOOL[n.k], .3); }); } else old(n); })(nail0);
+const legH = () => 96 * pup.leg;
+function dog(x, y, ph, inHouse, wag) {
+  const A = bakeDog(pup), h = legH(), b = Math.abs(Math.sin(ph)) * 6, L = pup.len, leg = i => place(x + [-118, -58, 62, 122][i] * L, y - h, Math.sin(ph + [0, 3.1, 1.6, 4.7][i]) * 20, 1, () => put(A.leg, .5));
+  place(x + 142 * L, y - h - 92 - b, 10 + Math.sin(time * 16) * 24 * wag, 1, () => put(A.tail, .5)); for (let i = 0; i < 4; i++) leg(i); if (!inHouse || pup.long) place(x, y - h - 64 - b, 0, 1, () => put(A.body, .8));
+}
+const dogHead = (x, y, k) => place(x, y + Math.sin(time * 5) * 4, Math.sin(time * 2.6) * 6, k, () => put(bakeDog(pup).head, .8));
+function draw(dt) {
+  const e = Math.min(1, dt * 3); cam.x += (camTo.x - cam.x) * e; cam.z += (camTo.z - cam.z) * e; const s0 = base(cam.z); S = s0 * dpr;
+  X.setTransform(1, 0, 0, 1, 0, 0); X.drawImage(sky.c, 0, 0, cv.width, cv.height); const ty = land() ? vh * .93 - 832 * s0 : vh * .66 - 832 * s0; view.s = s0; view.ty = ty; X.setTransform(S, 0, 0, S, (vw / 2 - cam.x * s0) * dpr, ty * dpr);
+  place(land() ? 1240 : 1085, land() ? 232 : 40, time * 5, land() ? 1 : .8, () => put(sun, .6)); place(land() ? 1240 : 1085, land() ? 232 : 40, 0, land() ? 1 : .8, () => put(sunFace, .6)); [[190, 150, 1], [760, 235, .62], [1130, 60, .8], [1690, 170, .9], [560, -160, .8], [1200, -330, 1]].forEach(([x, y, k], i) => place((x + time * (5 + i * .4) + 200) % 2300 - 200, y, 0, k, () => put(cloud)));
+  X.drawImage(far1.c, far1.x, far1.y); X.drawImage(far2.c, far2.x, far2.y); X.drawImage(site.c, site.x, site.y); X.fillStyle = '#7dbd61'; X.fillRect(-460, 1285, 2700, 3000);
+  const fl = job?.floor?.(); if (fl) X.drawImage(fl.c, fl.x, fl.y);
+  trophies.forEach(t => { if (t.id === job?.id) return; const [x, y] = { kennel: [575, 690], bridge: [1010, 688], rocket: [land() ? 1190 : 1080, 690] }[t.id]; place(x, y, 0, .24, () => put(t.vis, .8)); });
+  if (behind) behind(); puppet(cop); if (who) puppet(who); if (state === 'title') { drawDemo(); }
+  if (cur?.under) cur.under(); drawMade(); if (front) front(); for (const w of walkers) w.draw ? w.draw() : puppet(w); if (guest) puppet(guest); if (cur?.draw) cur.draw();
+  if (armed) { const t = armed.t, u = t * t * (3 - 2 * t), [ax, ay] = SPOT[armed.part]; place(armed.x + (cop.x + ax * cop.k - armed.x) * u, 760 + (cop.y + ay * cop.k - 760) * u - Math.sin(t * Math.PI) * 180, t * 360, 1.2 - .4 * t, () => put(art[armed.item], 1.6)); }
+  for (const p of pops) { const u = Math.min(1, p.t * 5), a = Math.max(0, 1 - Math.max(0, p.t - (p.d || .4)) * 4); X.globalAlpha = a; place(p.x, p.y, p.r || 0, (.5 + .5 * u) * (p.k || 1), () => put(p.n, .5)); X.globalAlpha = 1; }
+  for (const b of bits) if (b.t > 0) { X.save(); X.globalAlpha = Math.min(1, b.t * 2); X.translate(b.x, b.y); X.rotate(b.x * .03 + b.t * 5); X.fillStyle = b.c; X.fillRect(-b.s / 2, -b.s / 3, b.s, b.s * .66); X.restore(); }
+  if (cur?.hint && cur.idle > cur.wait) { const h = cur.hint(); if (h) { const u = (time * .55) % 1, go = Math.min(1, u * 1.5), k = go * go * (3 - 2 * go); const x = h[2] === undefined ? h[0] : h[0] + (h[2] - h[0]) * k, y = h[3] === undefined ? h[1] - Math.abs(Math.sin(time * 4)) * 26 : h[1] + (h[3] - h[1]) * k; place(OX + x, OY + y, 0, .9, () => put(TOOL.arrow, 1)); } }
+}
+const demo = { d: 0, a: 0, n: { x: 0, y: 0, d: 0, k: 'nailhead', lean: 0 } };
+function drawDemo() { const x = land() ? 560 : 640, t = menuTime() % 2.4, hits = Math.min(3, Math.floor(t / .6)), u = (t % .6) / .6, a = t > 1.8 ? 34 : u < .82 ? 34 * Math.min(1, u * 3) : 34 * (1 - (u - .82) / .18); place(x + 260, 812, 0, 1, () => { put(trestle); }); place(x + 620, 812, 0, 1, () => put(trestle)); place(x + 440 + 220, 632, 0, 1, () => { put(boardL, .8); }); const n = demo.n; n.x = x + 440; n.y = 604; n.d = Math.min(1, hits / 3); drawNail(n); place(n.x, n.y - 58 * (1 - n.d) - 4, 0, 1, () => swing(a)); }
+const swing = (a, flip = 1) => place(0, 0, 0, flip, () => { X.translate(212, -46); X.rotate(a * D); X.translate(-212, 46); put(TOOL.hammer, 1.2); });
+
+let jobs = []; const tween = (d, f) => new Promise(r => jobs.push({ t: 0, d, f, r })), wait = d => tween(d, () => {});
+function runJobs(dt) { for (const j of [...jobs]) { j.t += dt; j.f(Math.min(1, j.t / j.d)); if (j.t >= j.d) { jobs.splice(jobs.indexOf(j), 1); j.r(); } } }
+
+/* ---------- sound ---------- */
+let ac, out, nb, muted = false, quiet = false;
+const tell = t => { $('say').textContent = t; $('say').hidden = false; };
+async function say(t) { tell(t); await wait(.9 + t.length * .042); }
+function audio() { if (ac) { ac.resume(); return; } try { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = muted ? 0 : .7; out.connect(ac.createDynamicsCompressor()).connect(ac.destination); nb = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; } catch (e) { ac = null; } }
+function tone(f, d, v, type = 'sine', sl = 1, at = 0) { if (!ac || quiet) return; const t = ac.currentTime + at, o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); if (sl !== 1) o.frequency.exponentialRampToValueAtTime(f * sl, t + d); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + d); o.connect(g).connect(out); o.start(t); o.stop(t + d + .03); }
+function hiss(f, d, v, type = 'lowpass', at = 0) { if (!ac || quiet) return; const t = ac.currentTime + at, s = ac.createBufferSource(), q = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = nb; q.type = type; q.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(q).connect(g).connect(out); s.start(t, Math.random() * .4, d + .02); }
+const NOTE = m => 440 * 2 ** ((m - 69) / 12);
+const snd = {
+  whistle() { for (let i = 0; i < 9; i++) tone(i % 2 ? 2150 : 1950, .06, .1, 'triangle', 1, i * .05); }, knock(i) { const f = NOTE([60, 64, 67, 72][i]); hiss(1500, .05, .4, 'bandpass'); tone(140, .1, .35, 'sine', .55); tone(f, .28, .2, 'triangle'); tone(f * 2.76, .09, .06, 'sine'); }, miss() { hiss(700, .06, .3); tone(120, .1, .25, 'sine', .6); },
+  rasp(up) { hiss(up ? 2100 : 1500, .15, .3, 'bandpass'); hiss(3800, .1, .06, 'bandpass'); }, crack() { hiss(1700, .12, .5, 'bandpass'); tone(210, .2, .3, 'triangle', .5); tone(130, .3, .3, 'sine', .6, .16); hiss(500, .15, .3, 'lowpass', .16); }, buzz(d) { tone(120 + d * 110, .075, .1, 'sawtooth'); tone(243 + d * 220, .07, .035, 'square'); },
+  snap() { tone(150, .12, .35, 'sine', .6); hiss(1100, .06, .35, 'bandpass'); tone(660, .16, .1, 'triangle', 1.2, .04); }, lift: () => tone(330, .1, .13, 'triangle', 1.4), wet: () => hiss(rnd(500, 800), .13, .1, 'lowpass'), stick(i) { tone(420 + i * 70, .12, .22, 'sine', 1.7); hiss(2600, .05, .2, 'bandpass'); },
+  move: () => tone(520, .08, .16, 'triangle', 1.3), nope() { tone(330, .16, .15, 'triangle', .8); tone(250, .22, .15, 'triangle', .8, .15); }, yay: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, .3, .17, 'triangle', 1, i * .1)), boing() { tone(190, .4, .3, 'triangle', 2.6); tone(380, .3, .1, 'sine', 2.2, .05); },
+  woof() { for (const t of [0, .24]) { tone(210, .13, .3, 'sawtooth', .6, t); hiss(700, .1, .2, 'bandpass', t); } }, quack() { tone(420, .1, .06, 'sawtooth', .72); }, count: n => { tone(NOTE(60 + (5 - n) * 2), .3, .25, 'triangle'); tone(NOTE(72 + (5 - n) * 2), .2, .08, 'sine'); }, blast() { hiss(300, 3, .7); hiss(900, 2.2, .25, 'bandpass'); tone(55, 2.6, .3, 'triangle', 2.4); },
+  party: () => [523, 523, 659, 784, 659, 784, 1047, 1319].forEach((f, i) => tone(f, .32, .17, 'triangle', 1, i * .17)),
+};
+let beat = 0, beatAt = 0; const TUNE = [60, 0, 64, 67, 0, 64, 67, 0, 65, 0, 69, 72, 0, 69, 65, 0, 67, 0, 71, 74, 0, 71, 67, 0, 72, 67, 64, 67, 60, 0, 0, 0], LOW = [36, 43, 36, 43, 41, 48, 41, 48, 43, 50, 43, 50, 36, 43, 36, 36];
+function music() { if (!ac || quiet || state === 'title') return; if (beatAt < ac.currentTime) beatAt = ac.currentTime + .05; while (beatAt < ac.currentTime + .2) { const d = beatAt - ac.currentTime, hz = m => 440 * 2 ** ((m - 69) / 12), t = TUNE[beat % 32]; if (beat % 2 === 0) tone(hz(LOW[(beat / 2 | 0) % 16]), .2, .055, 'triangle', 1, d); if (t) tone(hz(t), .18, .03, 'triangle', 1, d); if (beat % 4 === 2) hiss(3500, .04, .025, 'highpass', d); beat++; beatAt += .21; } }
+// the menu tune: a workshop band, with the hammer on screen keeping the beat (new nail each bar: rest, tink, tink, TONK)
+const MENU = [67, 0, 64, 67, 72, 0, 67, 0, 69, 0, 72, 69, 67, 0, 64, 0, 65, 0, 69, 72, 74, 0, 72, 69, 67, 0, 71, 74, 79, 0, 0, 0, 76, 0, 74, 72, 67, 0, 72, 0, 74, 0, 72, 69, 65, 0, 69, 0, 67, 69, 71, 74, 76, 0, 74, 71, 72, 0, 67, 0, 72, 0, 0, 0], ROOT = [48, 48, 41, 43, 48, 41, 43, 48], onMenu = () => state === 'title' || !!choice?.mid;
+let menu0 = -1, menuN = 0; const menuTime = () => ac?.state === 'running' && menu0 >= 0 ? Math.max(0, ac.currentTime - menu0) : time;
+function menuMusic() {
+  if (!ac || ac.state !== 'running' || quiet) return; if (!onMenu()) { menu0 = -1; return; } if (menu0 < 0 || ac.currentTime - menu0 > menuN * .3 + .5) { menu0 = ac.currentTime + .08; menuN = 0; }
+  while (menu0 + menuN * .3 < ac.currentTime + .2) {
+    const d = Math.max(0, menu0 + menuN * .3 - ac.currentTime), i = menuN % 64, e = i % 8, r = ROOT[i >> 3], n = MENU[i]; menuN++;
+    if (n) { tone(NOTE(n), .32, .075, 'triangle', 1, d); tone(NOTE(n + 12), .2, .022, 'sine', 1, d); }
+    if (e % 2 === 0) tone(NOTE(e % 4 ? r + 7 - (r > 45 ? 12 : 0) : r), .26, .12, 'triangle', 1, d); else { for (const k of [12, 16, 19]) tone(NOTE(r + k), .11, .022, 'triangle', 1, d); hiss(e % 4 === 1 ? 2300 : 1700, .12, .035, 'bandpass', d); }
+    if (e === 2 || e === 4 || e === 6) { const v = state === 'title' ? 1 : .55, f = [60, 64, 67][e / 2 - 1] + 12; tone(NOTE(f), .16, .07 * v, 'triangle', 1, d); tone(NOTE(f) * 2.76, .06, .025 * v, 'sine', 1, d); hiss(1500, .035, .12 * v, 'bandpass', d); }
+  }
+}
+$('mute').onclick = e => { e.stopPropagation(); audio(); muted = !muted; if (out) out.gain.value = muted ? 0 : .7; $('mute').textContent = muted ? 'Sound off' : 'Sound on'; $('mute').blur(); };
+
+/* ---------- choosing from big pictures ---------- */
+let state = 'title', stars = 0, steps = 0, choice = null, calm = 0, usedArrows = false; const done = new Set();
+function drawStars() { $('stars').hidden = !steps; $('stars').innerHTML = Array.from({ length: steps }, (_, i) => `<img alt="" src="${starPic[i < stars ? 0 : 1]}">`).join(''); }
+const star1 = () => { stars++; drawStars(); };
+function choose(opts, { right = null, ask = '', mid = false } = {}) {
+  return new Promise(ok => {
+    $('cards').replaceChildren(...opts.map((k, i) => { const d = document.createElement('div'), n = document.createElement('span'); d.className = 'card'; for (const [src, cls] of [[CARD[k].img[0], ''], [CARD[k].img[1], 'hot']]) { const im = document.createElement('img'); im.src = src; im.alt = ''; im.className = cls; d.append(im); } n.textContent = CARD[k].name; d.append(n); if (mid && done.has(k)) { const im = document.createElement('img'); im.src = starPic[0]; im.className = 'done'; im.alt = ''; d.append(im); } d.onclick = e => { e.stopPropagation(); if (choice && !choice.busy && calm <= 0) { choice.at = i; mark(); take(); } }; return d; }));
+    $('cards').className = opts.length > 3 ? 'four' : ''; $('pick').className = mid ? 'mid' : ''; choice = { mid, right, opts, ask, at: 0, gone: new Set(), ok, busy: false, idle: 0, auto: 0, wrong: 0 }; calm = .4; $('pick').hidden = false; mark(); tell(ask);
+  });
+}
+function mark(sound) { [...$('cards').children].forEach((d, i) => { d.className = 'card' + (choice.gone.has(i) ? ' no' : i === choice.at ? ' on' : '') + (choice.wrong > 1 && choice.opts[i] === choice.right ? ' hint' : ''); }); if (sound) snd.move(); }
+function move(d) { if (!choice || choice.busy) return; const n = choice.opts.length; let i = choice.at; do i = (i + d + n) % n; while (choice.gone.has(i)); choice.at = i; choice.idle = 0; mark(true); }
+async function take() {
+  const c = choice; if (!c || c.busy || c.gone.has(c.at)) return; const k = c.opts[c.at]; c.busy = true; if (!c.right || k === c.right) { $('pick').hidden = true; choice = null; snd.move(); c.ok(k); return; }
+  c.wrong++; snd.nope(); const part = ITEMS[c.right].part, n = itemOf(k).name; cop.extra = { item: k, part, k: .62 }; cop.giggle = 1; await say(pick([`${/^[aeiou]/.test(n) ? 'An' : 'A'} ${n}? Ha ha! That's silly!`, `Hee hee! ${/^[aeiou]/.test(n) ? 'An' : 'A'} ${n} won't help my ${part}!`])); cop.extra = null;
+  c.gone.add(c.at); c.busy = false; do c.at = (c.at + 1) % c.opts.length; while (c.gone.has(c.at)); mark(); tell(c.ask); calm = .3;
+}
+
+/* ---------- the hands-on jobs. Each one is an object with down / move / up / press / step / draw ---------- */
+const task = (text, o) => new Promise(ok => { tell(text); cur = { idle: 0, wait: 1, held: false, ...o }; cur.end = () => { cur = null; ok(); }; }), near = (l, x, y) => l.reduce((a, b) => Math.hypot(b.x - x, b.y - y) < Math.hypot(a.x - x, a.y - y) ? b : a);
+async function gear(item, ask) { await choose(shuffle([item, ...shuffle(Object.keys(SILLY)).slice(0, 2)]), { right: item, ask }); armed = { item, part: ITEMS[item].part, t: 0, x: land() ? 900 : 800 }; await tween(.5, t => { armed.t = t; }); armed = null; wear(cop, item); cop.happy = 1; snd.snap(); snd.yay(); puff(cop.x, cop.y - 300, 20); star1(); await say(`${ITEMS[item].name[0].toUpperCase() + ITEMS[item].name.slice(1)} on! Safe and ready.`); }
+
+async function sawing() {
+  let p = 0, off = 0, way = 0, run = 0, auto = 0, drop = 0, slide = 900, lx = 0, ly = 0, over = false; const sl = land() ? 0 : -110, cx = 90, by = -190, A = -24 * D, n = 5, prev = { d: 0 };
+  const stroke = d => { if (over || slide > 5) return; off += d; if (off > 95) off = 95; if (off < -95) off = -95; p += Math.abs(d) / 2600; const w = Math.sign(d); run += Math.abs(d); if (w !== way || run > 130) { way = w; run = 0; snd.rasp(w > 0); } if (Math.random() < Math.abs(d) / 26) puff(OX + cx + sl, OY + by + 30, 1, pick(['#f0cf9a', '#dba868', '#fbe6c0']), 160); if (p >= 1) fin(); };
+  const scene = () => { place(0, 0, 0, 1, () => { X.translate(OX + slide + sl, OY); place(-230, -10, 0, 1, () => put(trestle)); place(30, -10, 0, 1, () => put(trestle)); place(cx, by, 0, 1, () => put(boardL, .8)); place(cx, by + drop * 170, drop * 38, 1, () => put(boardR, .8));
+      if (!over) { X.fillStyle = '#6b4322'; X.fillRect(cx - 3.5, by - 34, 7, 68 * Math.min(1, p)); X.setLineDash([9, 7]); X.strokeStyle = '#dc4a41'; X.lineWidth = 4; X.beginPath(); X.moveTo(cx, by - 34 + 68 * p); X.lineTo(cx, by + 34); X.stroke(); X.setLineDash([]); place(cx + Math.cos(A) * off, by - 34 + 68 * p + Math.sin(A) * off + 4, A / D, 1, () => put(TOOL.saw, 1.2)); } }); };
+  behind = scene; tell("Let's cut the wood."); await tween(.6, t => { slide = 900 * (1 - t) ** 2; }); slide = 0; let ok; const fin = async () => { over = true; cur.end(); snd.crack(); puff(OX + cx, OY + by, 16, '#f0cf9a', 300); await tween(.4, t => { drop = t * t; }); await wait(.5); await tween(.4, t => { slide = -1100 * t * t; }); behind = null; ok(); }, fine = new Promise(r => { ok = r; });
+  await task('Slide the saw back and forth!', { down(x, y) { lx = x; ly = y; prev.d = 0; }, move(x, y) { const d = (x - lx) * .85 - (y - ly) * .55; lx = x; ly = y; stroke(clamp(d, -90, 90)); }, up(x, y, still) { if (still) auto = off > 0 ? -170 : 170; }, press() { auto = off > 0 ? -170 : 170; }, step(dt) { if (auto) { const d = Math.sign(auto) * Math.min(Math.abs(auto), 900 * dt); auto -= d; if (Math.abs(auto) < 1) auto = 0; stroke(d); } }, hint: () => { const w = Math.sin(time * 4) * 90; return [cx + sl + 180 + w, by - 120 - w * .45, undefined, by - 120 - w * .45]; } }); await fine; star1(); cop.happy = 1;
+}
+async function placing(ids, text, from) {
+  const l = land(), spots = ids.length === 1 ? (l ? [[440, -330]] : [[0, 235]]) : l ? [[440, -150], [450, -440], [-420, -330], [-420, -520]] : [[-195, 200], [195, 200], [0, 420], [250, 420]];
+  const ps = ids.map((id, i) => { const p = job.parts[id]; made.art[id] ||= artOf(p); const [sx, sy] = from ? spots[0] : spots[i]; return { p, id, x: sx - p.cx + (from ? i * 5 : 0), y: sy - p.cy - (from ? i * 9 : 0), kind: p.kind }; }); for (const q of ps) { q.hx = q.x; q.hy = q.y; q.fly = null; q.x += l ? Math.sign(q.x + q.p.cx) * 700 : 0; q.y += l ? 0 : 700; } let hold = null, gx = 0, gy = 0;
+  const left = () => ps.filter(q => !q.in), sit = q => { q.in = true; made.on.add(q.id); snd.snap(); puff(OX + q.p.cx, OY + q.p.b[1] + q.p.b[3], 9, '#e8d3a8', 200); if (hold === q) hold = null; if (!left().length) { cur.end(); } }, close = q => { if (q.kind) for (const o of left()) if (o !== q && Math.hypot(q.x + q.p.cx - o.p.cx, q.y + q.p.cy - o.p.cy) < Math.hypot(q.x, q.y)) { const t = q.p, d = [q.x + q.p.cx, q.y + q.p.cy], e = [o.x + o.p.cx, o.y + o.p.cy]; q.p = o.p; q.id = o.id; o.p = t; o.id = t.id; q.x = d[0] - q.p.cx; q.y = d[1] - q.p.cy; o.x = e[0] - o.p.cx; o.y = e[1] - o.p.cy; o.hx += o.p === t ? q.p.cx - t.cx : 0; q.hx += t.cx - q.p.cx; } };
+  const send = q => { if (q && !q.fly) { q.fly = 1; snd.lift(); } };
+  await task(text, { wait: .8, down(x, y) { const at = left().filter(q => !q.fly).map(q => ({ q, x: q.x + q.p.cx, y: q.y + q.p.cy, hit: x > q.x + q.p.b[0] - 30 && x < q.x + q.p.b[0] + q.p.b[2] + 30 && y > q.y + q.p.b[1] - 30 && y < q.y + q.p.b[1] + q.p.b[3] + 30 })).reverse(); const h = at.filter(a => a.hit), b = h.length ? near(h, x, y) : at.length ? near(at, x, y) : null; if (b && (b.hit || Math.hypot(b.x - x, b.y - y) < 260)) { hold = b.q; gx = x - hold.x; gy = y - hold.y; snd.lift(); } },
+    move(x, y) { if (!hold) return; const q = hold; q.x = x - gx; q.y = y - gy; const ox = q.x, oy = q.y; close(q); gx += ox - q.x; gy += oy - q.y; if (Math.hypot(q.x, q.y) < 34) { q.x = q.y = 0; sit(q); } }, up(x, y, still) { const q = hold; hold = null; if (!q) return; if (still || Math.hypot(q.x, q.y) < 150) send(q); }, press() { send(left().find(q => !q.fly)); },
+    step(dt) { for (const q of left()) if (q !== hold) { const e = Math.min(1, dt * (q.fly ? 9 : 7)), tx = q.fly ? 0 : q.hx, ty = q.fly ? 0 : q.hy; q.x += (tx - q.x) * e; q.y += (ty - q.y) * e; if (q.fly && Math.hypot(q.x, q.y) < 5) { q.x = q.y = 0; sit(q); } } },
+    under() { X.globalAlpha = .3 + .1 * Math.sin(time * 4); for (const q of left()) if (!q.kind || q === (hold || left().at(-1))) place(OX, OY, 0, 1, () => put(ghost(q.p), 0)); X.globalAlpha = 1; }, draw() { for (const q of left()) if (q !== hold) place(OX + q.x, OY + q.y + Math.sin(time * 2 + q.p.cx) * 3, 0, 1, () => put(made.art[q.id], 1.6)); if (hold) place(OX + hold.x, OY + hold.y, 0, 1, () => put(made.art[hold.id], 2.4)); },
+    hint: () => { const q = left().at(-1); return q && !hold ? [q.x + q.p.cx, q.y + q.p.cy, q.p.cx, q.p.cy] : null; } }); star1();
+}
+function ghost(p) { if (p.gh) return p.gh; const a = artOf(p), c = mk(a.c.width, a.c.height), q = c.getContext('2d'); q.drawImage(a.c, 0, 0); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#ffffff'; q.fillRect(0, 0, c.width, c.height); return p.gh = { ...a, c }; }
+async function hammering(list, text) {
+  const ns = list.map(([x, y], i) => ({ x, y, d: 0, k: 'nailhead', lean: (i % 2 ? 1 : -1) * 7, hits: 0, wob: 0 })); made.nails.push(...ns); let n = ns[0], a = 34, sw = 0, hx = n.x, hy = n.y - 62, next = 0; for (const q of ns) { q.d = -1; } await tween(.35, t => { for (const q of ns) q.d = 0 - (1 - t) * 1.2; }); for (const q of ns) q.d = 0; snd.snap();
+  const top = q => q.y - 58 * (1 - q.d) - 4, open = () => ns.filter(q => q.hits < 3), hit = q => { if (sw) { next = q; return; } n = q; hx = q.x; hy = top(q); sw = .0001; };
+  const land1 = () => { n.hits++; n.d = n.hits / 3; n.wob = .22; n.lean *= .5; snd.knock(n.hits - 1); hy = top(n); pops.push({ n: PROP.bang, x: OX + n.x, y: OY + top(n), t: 0, d: .08, k: n.hits === 3 ? 1.05 : .7, r: rnd(-30, 30) }); puff(OX + n.x, OY + n.y, n.hits === 3 ? 12 : 4, n.hits === 3 ? null : '#f0cf9a', 260); };
+  await task(text, { wait: .8, down(x, y) { const o = open(); if (!o.length) return; const q = near(o, x, y); if (Math.hypot(q.x - x, q.y - 30 - y) < 190) hit(q); else { snd.miss(); } }, press() { const o = open(); if (o.length) hit(n.hits < 3 ? n : near(o, n.x, n.y)); },
+    step(dt) { for (const q of ns) q.wob = Math.max(0, q.wob - dt); if (sw) { const was = sw; sw += dt; if (sw < .07) a = 34 * (1 - sw / .07); else { if (was < .07) { a = 0; if (n.hits < 3) land1(); } a = 34 * Math.min(1, (sw - .07) / .1); if (sw > .17) { sw = 0; a = 34; const o = open(); if (!o.length) { cur.end(); return; } if (next) { const q = next; next = 0; hit(q.hits < 3 ? q : near(o, q.x, q.y)); } } } } else { const o = open(), q = n.hits < 3 ? n : near(o, n.x, n.y), e = Math.min(1, dt * 9); hx += (q.x - hx) * e; hy += (top(q) - 14 - hy) * e; } },
+    draw() { place(OX + hx, OY + hy, 0, hx > 60 ? -1 : 1, () => { X.translate(212, -46); X.rotate(a * D); X.translate(-212, 46); put(TOOL.hammer, 1.3); }); }, hint: () => { const q = n.hits < 3 ? n : open()[0]; return q && cur.idle > 2 ? [q.x, top(q) - 90] : null; } }); star1(); cop.happy = 1;
+}
+async function drilling(list, text) {
+  const ns = list.map(([x, y]) => ({ x, y, d: 0, k: 'screwhead', lean: 0, spin: rnd(0, 3) })); made.nails.push(...ns); snd.snap(); let n = ns[0], on = false, least = 0, hx = n.x, hy = n.y - 90, b = 0; const top = q => q.y - 58 * (1 - q.d) - 6, open = () => ns.filter(q => q.d < 1);
+  await task(text, { wait: .8, down(x, y) { const o = open(); if (!o.length) return; const q = near(o, x, y); if (Math.hypot(q.x - x, q.y - y) < 230) { n = q; on = true; least = .28; } }, up() { on = false; }, press() { if (n.d >= 1) n = near(open(), n.x, n.y); on = true; least = .28; }, release() { on = false; },
+    step(dt) { least -= dt; const e = Math.min(1, dt * 16), go = (on || least > 0) && n.d < 1; hx += (n.x - hx) * e; hy += (top(n) - (go ? 0 : 22) - hy) * e; if (go && Math.abs(hx - n.x) < 14) { cur.idle = 0; n.d = Math.min(1, n.d + dt / .95); if ((b -= dt) <= 0) { b = .055; snd.buzz(n.d); puff(OX + n.x, OY + n.y, 1, pick(['#f0cf9a', '#dfe5ea']), 220); } if (n.d >= 1) { on = false; least = 0; snd.snap(); tone(NOTE(67 + ns.filter(q => q.d >= 1).length * 2), .3, .16, 'triangle'); puff(OX + n.x, OY + n.y, 10); const o = open(); if (!o.length) { cur.end(); return; } n = near(o, n.x, n.y); } } },
+    draw() { place(OX + hx, OY + hy, 0, hx > 60 ? -1 : 1, () => { put(TOOL.drill, 1.3); }); }, hint: () => cur.idle > 2 ? [n.x, top(n) - 250] : null }); star1(); cop.happy = 1;
+}
+async function painting() {
+  const k = await choose(PAINTS.map(p => p[0]), { ask: 'What colour shall we paint it?' }), [, c, d] = PAINTS.find(p => p[0] === k); await wait(.05); made.vis = shade(flat(job, null, null, made.nails)); const wet = flat(job, c, d, made.nails), q = made.vis.c.getContext('2d'), rol = TOOL.roller(c);
+  const ST = 26, cells = [], tw = Math.ceil(BW / ST), th = Math.ceil(BH / ST), tiny = mk(tw, th), tq = tiny.getContext('2d'); tq.drawImage(wet.c, 0, 0, tw, th); const px = tq.getImageData(0, 0, tw, th).data; for (let j = 0; j < th; j++) for (let i = 0; i < tw; i++) if (px[(j * tw + i) * 4 + 3] > 150) cells.push({ x: (i + .5) * ST - BX, y: (j + .5) * ST - BY, on: false }); made.cells = cells; const all = cells.length;
+  let x = 0, y = -30, down = false, lx = 0, ly = 0, aim = null, auto = 0, w = 0, over = false; const HW = 74, HH = 40, dab = (a, b) => { q.save(); q.setTransform(BK, 0, 0, BK, BX * BK, BY * BK); q.beginPath(); q.roundRect(a - HW, b - HH, HW * 2, HH * 2, 16); q.clip(); q.drawImage(wet.c, -BX, -BY, BW, BH); q.restore(); let hit = 0; for (const o of cells) if (!o.on && Math.abs(o.x - a) < HW + 6 && Math.abs(o.y - b) < HH + 6) { o.on = true; hit++; } return hit; };
+  const roll = (a, b) => { const l = Math.hypot(a - x, b - y), m = Math.max(1, Math.ceil(l / 22)), x0 = x, y0 = y; let h = 0; for (let i = 1; i <= m; i++) h += dab(x0 + (a - x0) * i / m, y0 + (b - y0) * i / m); x = a; y = b; if (h && w <= 0) { snd.wet(); w = .1; } if (!over && cells.filter(o => o.on).length > all * .94) { over = true; q.setTransform(1, 0, 0, 1, 0, 0); q.drawImage(wet.c, 0, 0); cur.end(); } };
+  await task('Roll the paint all over!', { wait: .8, down(a, b) { x = a; y = b; roll(a, b); }, move(a, b) { roll(a, b); }, press() { auto = .45; }, arrow(i, j) { auto = 0; roll(clamp(x + i * 70, -300, 300), clamp(y + j * 60, -500, 0)); },
+    step(dt) { w -= dt; if (auto > 0) { auto -= dt; const o = cells.filter(o => !o.on); if (!o.length) return; const t = near(o, x, y), l = Math.hypot(t.x - x, t.y - y) || 1, g = Math.min(l, 1300 * dt); roll(x + (t.x - x) / l * g, y + (t.y - y) / l * g); } }, draw() { place(OX + x, OY + y, 0, 1, () => put(rol, 1.5)); }, hint: () => { const o = cells.filter(o => !o.on); if (!o.length || cur.idle < 1.2) return null; const t = near(o, x, y); return [t.x, t.y - 10]; } }); snd.yay(); puff(OX, OY - 200, 30); star1(); cop.happy = 1.5; await say(`${k}! Lovely!`);
+}
+async function stickering() {
+  const q = made.vis.c.getContext('2d'), row = shuffle([0, 1, 2, 3, 4, 5]); let i = 0; const slap = (x, y) => { const t = near(made.cells, x, y), r = rnd(-22, 22), sp = STICK[row[i]], sx = Math.hypot(t.x - x, t.y - y) < 30 ? x : t.x, sy = sx === x ? y : t.y; q.setTransform(BK, 0, 0, BK, (BX + sx) * BK, (BY + sy) * BK); q.rotate(r * D); q.globalAlpha = .4; q.drawImage(sp.sh, -62, -58, 130, 130); q.globalAlpha = 1; q.drawImage(sp.c, -45, -45, 90, 90); pops.push({ n: sp, x: OX + sx, y: OY + sy, r, t: 0, d: .05, k: 1.5 }); snd.stick(i); puff(OX + sx, OY + sy, 7); if (++i >= 6) cur.end(); };
+  await task('Stickers! Tap where you want them.', { down: slap, press() { slap(pick(made.cells).x, pick(made.cells).y); }, draw() { row.slice(i).forEach((n, j) => place(land() ? 1150 : 610 + j * 76, land() ? 380 + j * 74 : 905, Math.sin(time * 3 + j) * 5, j ? .75 : 1.15, () => put(STICK[n], 1))); }, hint: () => i ? null : [0, -150] }); star1(); cop.happy = 1.5;
+}
+// somebody always wanders in without a hard hat
+async function wanderer() {
+  const c = guest = person(FOLK[job.visitor], land() ? .86 : .66), l = land(); c.x = 800 - seenHalf() - 130; c.y = l ? 852 : 860; wear(c, 'boots', 'vest'); c.walking = true; let caught = false; const catchIt = () => { if (caught) return; caught = true; c.walking = false; c.shock = .7; snd.whistle(); cop.toot = 1; cur.end(); };
+  await task(`Uh-oh! ${c.d.name} has no hard hat! Tap to stop them!`.replace('them', c.d.name), { wait: .3, down: catchIt, press: catchIt, step(dt) { if (c.walking) { c.x += 175 * dt; if (c.x > 800) c.walking = false; } }, hint: () => [c.x - OX, c.y - OY - 470 * c.k] });
+  await wait(.45); const y0 = -900; await tween(.55, t => { c.drop = y0 * (1 - t * t); }); c.drop = null; wear(c, 'hat'); snd.boing(); puff(c.x, c.y - 430 * c.k, 18); c.happy = 1.2; await say(`Hat on! Thank you, Officer!`); c.walking = true; const go = 800 + seenHalf() + 160; while (c.x < go) { let d = 0; await tween(.001, () => { d = lastDt; }); c.x += 520 * d; } guest = null; star1();
+}
+
+/* ---------- the three jobs ---------- */
+const DO = {
+  async kennel() {
+    await gear('goggles', 'What keeps my eyes safe from sawdust?'); await sawing(); await placing(['floor', 'left', 'right'], 'Drag the pieces into place!'); made.on.add('back'); made.art.back = artOf(KEN.back); await gear('gloves', 'What keeps my hands safe when I hammer?'); await hammering([[-150, -70], [-150, -210], [150, -210], [150, -70]], 'Bang in the nails!');
+    await placing(['gable', 'roofL', 'roofR'], 'Now the roof!'); await wanderer(); await hammering([[-150, -335], [0, -432], [150, -335]], 'Nail the roof on!'); await painting(); await stickering();
+    // Biscuit is rather bigger than anybody mentioned
+    const s = { x: 1900, ph: 0, wag: 1, in: false, h: 0 }; const N = pup.name, up = legH() - 21; bakeDog(pup); tell(`Here, ${N}!`); snd.whistle(); await wait(.8); const stay = 330 + 130 * (pup.len - 1); behind = () => dog(OX + s.x + made.x * (s.in ? 1 : 0), OY - 8, s.ph, s.in, s.wag); front = () => { if (s.in) dogHead(OX + made.x, OY - 75 + made.y, .86); else dogHead(OX + s.x - 165 * pup.len, OY - legH() - 142, 1); };
+    snd.woof(); s.x = seenHalf() + 160 + 170 * pup.len; const far = s.x; await tween(1.8, t => { s.x = far + (stay - far) * t; s.ph += lastDt * 11; }); await say(pup.long ? `Oh! ${N} is... long.` : `Oh! ${N} is... big.`); snd.woof(); await tween(.5, t => { s.x = stay * (1 - t); s.ph += lastDt * 11; }); s.in = true; s.x = 0; await tween(.35, t => { made.y = -up * t - Math.sin(t * Math.PI) * 50; }); snd.boing(); puff(OX, OY - 200, 30); await say('It fits! Sort of.'); if (who) who.happy = 1e9; cop.happy = 1e9; fire = 1; snd.party();
+    let t0 = 0; const stroll = tween(1e9, () => { t0 += lastDt; const amp = land() ? 260 : 120; made.x = Math.sin(t0 * .9) * amp; made.y = -up - Math.abs(Math.sin(s.ph)) * 9; made.r = Math.sin(s.ph) * 1.6; s.ph += lastDt * 9; }); void stroll; await say(`It is so cosy, ${N} is wearing it!`);
+  },
+  async bridge() {
+    await gear('goggles', 'What keeps my eyes safe from sawdust?'); await sawing(); await placing(['p0', 'p1', 'p2', 'p3', 'p4'], 'Lay the planks across the water!', true); await hammering([[-208, -34], [-104, -34], [0, -34], [104, -34], [208, -34]], 'One nail in every plank!');
+    await placing(['postL', 'postR'], 'Two posts...'); await placing(['rail'], '...and something to hold on to!'); await wanderer(); await gear('muffs', 'The drill is LOUD. What keeps my ears safe?'); await drilling([[-232, -231], [-232, -160], [232, -160], [232, -231]], 'Press and hold to drill!'); await painting(); await stickering();
+    tell('Come on, ducks!'); const h = seenHalf(), ducks = Array.from({ length: 6 }, (_, i) => ({ x: 800 - h - 120 - i * 105 - (i ? 40 : 0), k: i ? .42 : .8, i, draw() { const b = Math.abs(Math.sin(time * 9 + i)) * 12; place(this.x, 806 - 78 * this.k - b, Math.sin(time * 9 + i) * 7, this.k, () => put(art.duck, .8)); } })); walkers = ducks; let q = 0; cop.happy = 1e9; if (who) who.happy = 1e9;
+    while (ducks[5].x < 800 + h + 80) { let d = 0; await tween(.001, () => { d = lastDt; }); if ((q -= d) < 0) { q = rnd(.25, .6); snd.quack(); } for (const u of ducks) u.x += 250 * d; } fire = 1; snd.party(); await say('Everybody got across!'); let sx = 800 - h - 130; walkers = [{ draw() { place(sx, 812, 0, 1, () => { X.scale(1 + Math.sin(time * 4) * .05, 1); put(snail, .8); }); } }]; void tween(1e9, () => { sx = Math.min(800 + h + 200, sx + lastDt * 46); }); await wait(1.6); await say('Oh, wait. Here comes the snail.'); await wait(1); await say('Take your time, snail!');
+  },
+  async rocket() {
+    await gear('boots', 'Rockets are HEAVY. What keeps my toes safe?'); await placing(['lower', 'bell'], 'Drag the pieces into place!'); await placing(['upper', 'nose'], 'Taller! Taller!'); await gear('muffs', 'The drill is LOUD. What keeps my ears safe?'); await drilling([[-72, -120], [72, -120], [-68, -352], [68, -352]], 'Press and hold to drill!'); await placing(['finL', 'finR'], 'Give it some fins!'); await wanderer(); await hammering([[-118, -130], [-118, -80], [118, -130], [118, -80]], 'Bang in the rivets!'); await painting(); await stickering();
+    const rosie = who, f = face(rosie, 'happy'); await say('All aboard, Rosie!'); await tween(.7, t => { rosie.x += (800 - rosie.x) * .12; rosie.hop = Math.sin(t * Math.PI) * 330; rosie.k = Math.max(.2, rosie.k * .985); }); who = null; snd.boing(); puff(800, OY - 290, 20);
+    const seat = () => { place(OX + made.x, OY + made.y, made.r, 1, () => { X.save(); X.beginPath(); X.arc(0, -290, 46, 0, 7); X.clip(); X.fillStyle = '#bfe3ef'; X.fillRect(-60, -350, 120, 120); place(0, -280 + Math.sin(time * 6) * 3, Math.sin(time * 3) * 5, .5, () => put(f, .5)); X.restore(); }); }; front = seat; let n = 5;
+    const tick = () => { if (calm > 0) return; pops.push({ n: digit[n - 1], x: land() ? 1130 : 800, y: land() ? 560 : 1120, t: 0, d: .45, k: 1.1 }); snd.count(n); made.r = n % 2 ? 1.2 : -1.2; calm = .25; if (--n < 1) cur.end(); }; await task('Tap to count down!', { down: tick, press: tick, wait: .5, hint: () => [0, 90] }); await wait(.5); tell('BLAST OFF!'); snd.blast(); made.r = 0; let smoke = 0; const burn = () => { place(OX + made.x, OY + made.y - 20, 0, 1, () => put(flames[(time * 14 | 0) % 2], 0)); }; behind = burn;
+    await tween(3, t => { made.y = -Math.pow(Math.max(0, t - .22) / .78, 2.2) * 2600; if ((smoke -= lastDt) < 0 && t < .7) { smoke = .05; for (const k of [-1, 1]) pops.push({ n: pick(PROP.puffs), x: OX + k * rnd(20, 330) * (t + .3), y: OY + rnd(-20, 40), t: 0, d: .9, k: rnd(.8, 1.7), r: rnd(0, 90) }); } }); behind = null; await say('Rosie is on her way to the moon!'); await wait(.8); if (land()) camTo.z = .8; await say('And here she comes again!');
+    front = () => { place(OX + made.x, OY + made.y - 560, made.r, 1, () => put(brolly, 1)); seat(); }; await tween(4.2, t => { made.y = -1700 * (1 - t); made.x = Math.sin(t * 9) * 90 * (1 - t); made.r = Math.sin(t * 9 + 1) * 7 * (1 - t); }); made.x = made.y = made.r = 0; snd.snap(); puff(OX, OY, 20, '#e8c99a'); front = null; who = rosie; setCast(); who.happy = 1e9; cop.happy = 1e9; fire = 1; snd.party(); const cx = who.x, cy = who.y - 560 * who.k; walkers = [{ draw() { place(cx, cy - Math.abs(Math.sin(time * 7 + 5)) * 34, 0, .9, () => put(cheese, 1)); } }]; await say('The moon IS made of cheese! She brought some back.');
+  },
+};
+const COUNT = { kennel: 10, bridge: 11, rocket: 10 };
+async function build(id) {
+  job = JOBS[id]; job.id = id; made = newMade(); for (const k of Object.keys(cop.worn)) delete cop.worn[k]; wear(cop, 'hat', 'vest', ...['gloves', 'boots', 'goggles', 'muffs'].filter(k => !job.gear.includes(k))); who = person(FOLK[job.who]); wear(who, 'hat', 'vest', 'boots'); who.d.gaze = -8; who.heads = {}; setCast(); stars = 0; steps = COUNT[id]; drawStars(); cop.happy = 0; snd.yay(); await say(job.hello); await DO[id](); done.add(id); trophies = trophies.filter(t => t.id !== id); trophies.push({ id, vis: made.vis });
+}
+async function play() {
+  state = 'play'; $('title').hidden = true;
+  for (;;) {
+    steps = 0; drawStars(); job = made = who = behind = front = null; walkers = []; jobs = []; fire = 0; cop.happy = 0; setCast(); const id = await choose(Object.keys(JOBS), { mid: true, ask: done.size > 2 ? 'You built everything! Build another?' : 'What shall we build?' }); await build(id); if (done.size === 3 && !play.all) { play.all = 1; await say('You built everything! You are a super builder!'); }
+    calm = .5; $('more').hidden = false; await new Promise(ok => { cur = { idle: 0, wait: 99, down: ok, press: ok }; }); cur = null; $('more').hidden = true; snd.move();
+  }
+}
+
+/* ---------- fingers, keys and buttons ---------- */
+const toWorld = e => [(e.clientX - vw / 2) / view.s + cam.x - OX, (e.clientY - view.ty) / view.s - OY]; let pid = null, sx = 0, sy = 0, st = 0, held = null;
+let woke = false; function start(e) { const first = !woke && (!ac || ac.state !== 'running'); woke = true; audio(); if (state === 'title') { if (e && first && !e.target.closest('#go')) return true; calm = .6; snd.whistle(); play(); return true; } }
+addEventListener('pointerdown', e => { if (e.target.closest('#mute,#back,.card')) { audio(); return; } if (e.pointerType !== 'mouse') usedArrows = true; if (start(e)) return; if (!cur || calm > 0 || pid !== null) return; pid = e.pointerId; try { cv.setPointerCapture(pid); } catch {} [sx, sy] = [e.clientX, e.clientY]; st = 0; held = cur; cur.idle = 0; cur.down?.(...toWorld(e)); });
+addEventListener('pointermove', e => { if (e.pointerId !== pid || !cur || cur !== held) return; st = Math.max(st, Math.hypot(e.clientX - sx, e.clientY - sy)); cur.idle = 0; for (const c of e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e]) if (cur === held) cur.move?.(...toWorld(c)); });
+const lift = e => { if (e.pointerId !== pid) return; pid = null; if (cur && cur === held) cur.up?.(...toWorld(e), st < 12); held = null; }; addEventListener('pointerup', lift); addEventListener('pointerup', () => audio()); addEventListener('pointercancel', lift); addEventListener('contextmenu', e => e.preventDefault());
+function press() { if (start()) return; if (calm > 0) return; if (choice) take(); else if (cur) { cur.idle = 0; cur.press?.(); } }
+function arrows(i, j) { usedArrows = true; if (choice) move(i || j); else if (cur) { cur.idle = 0; cur.arrow ? cur.arrow(i, j) : cur.press?.(); } }
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(Tab|Escape|F\d+|Shift|CapsLock|Control|Alt|Meta)$/.test(e.key)) return; e.preventDefault(); const a = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (e.repeat && !(a && cur?.arrow)) return; a ? arrows(...a) : press(); }); addEventListener('keyup', () => cur?.release?.());
+let padWas = 0; function gamepad() { const p = [...(navigator.getGamepads?.() || [])].find(Boolean); if (!p) return; const x = p.axes[0] || 0, y = p.axes[1] || 0, b = i => p.buttons[i]?.pressed, now = b(14) || x < -.6 ? 1 : b(15) || x > .6 ? 2 : b(12) || y < -.6 ? 3 : b(13) || y > .6 ? 4 : p.buttons.some((q, i) => q.pressed && i < 12) ? 5 : 0; if (now !== padWas) { if (now === 5) press(); else if (now) arrows(...[[-1, 0], [1, 0], [0, -1], [0, 1]][now - 1]); else cur?.release?.(); } padWas = now; }
+
+/* ---------- every frame ---------- */
+let lastDt = 0;
+function step(dt) {
+  time += dt; lastDt = dt; calm = Math.max(0, calm - dt); runJobs(dt); if (cur) { cur.idle += dt; cur.step?.(dt); }
+  for (const c of [cop, who, guest]) if (c) { if (c.walking) c.walk += dt * 9; for (const [k, v] of [['happy', 1], ['shock', 1], ['toot', 1.4], ['giggle', .5]]) c[k] = Math.max(0, c[k] - dt * v); }
+  if (choice && !choice.busy) { choice.idle += dt; if (choice.right && choice.idle > 11) { choice.idle = 0; choice.wrong = 2; mark(); } if (!usedArrows) { choice.auto += dt; if (choice.auto > 3.6) { choice.auto = 0; const i = choice.idle; move(1); choice.idle = i; } } }
+  if (fire && (fireT -= dt) <= 0) { fireT = .5; puff(800 + rnd(-1, 1) * seenHalf(), rnd(100, 380), 18, null, 480); } for (const p of pops) p.t += dt; pops = pops.filter(p => p.t < (p.d || .4) + .3);
+  for (const b of bits) if (b.t > 0) { b.t -= dt; b.v += 900 * dt; b.x += b.u * dt; b.y += b.v * dt; if (b.y > 872) { b.y = 872; b.u = b.v = 0; } }
+}
+function size(w = innerWidth, h = innerHeight, r = Math.min(devicePixelRatio || 1, 1.5)) { vw = w; vh = h; dpr = r; cv.width = Math.round(w * r); cv.height = Math.round(h * r); X.imageSmoothingQuality = 'high'; if (!job || !fire) setCast(); if (!prev) { cam.x = camTo.x; cam.z = camTo.z; } }
+let prev = 0; addEventListener('resize', () => size()); size(); wear(cop, 'hat', 'vest', 'gloves', 'boots', 'goggles');
+function frame(now) { requestAnimationFrame(frame); const dt = Math.min(.05, (now - (prev || now)) / 1000); prev = now; if (document.hidden) return; gamepad(); step(dt); draw(dt); if (!onMenu()) music(); menuMusic(); } try { audio(); } catch {}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
